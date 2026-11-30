@@ -66,6 +66,31 @@ def test_staging_is_not_visible_until_complete(metadir):
     assert len(store.search("acc1")) == 1
 
 
+def test_concurrent_multi_db_staging_completes_independently(metadir):
+    fasta = os.path.join(metadir, "db.fa.gz")
+    write_fasta(fasta, ["acc1", "acc2"])
+    store = AccessionStore(metadir)
+
+    for db in ("db_a", "db_b"):
+        store.begin_db("nuc", db, [fasta], version="v1")
+        store.insert_batch("nuc", [
+            (db, "acc1", "acc1", None, fasta),
+            (db, "acc2", "acc2", None, fasta),
+        ])
+
+    assert store.stage_accessions("nuc", "db_a") == {"acc1", "acc2"}
+    assert store.stage_accessions("nuc", "db_b") == {"acc1", "acc2"}
+
+    store.complete_db("nuc", "db_a")
+    store.complete_db("nuc", "db_b")
+
+    db_keys = {row[1] for row in store.list_dbs("nuc")}
+    assert db_keys == {"db_a", "db_b"}
+    assert all(row[2] == 2 for row in store.list_dbs("nuc"))
+    assert len(store.search("acc1")) == 2
+    assert store.stage_accessions("nuc", "db_a") == set()
+
+
 def test_fingerprint_and_version_detect_stale_data(metadir):
     fasta = os.path.join(metadir, "db.fa.gz")
     write_fasta(fasta, ["acc1"])

@@ -107,7 +107,7 @@ class AccessionStore:
         self.stage_sql = {
             seq_type: sql.replace(
                 f"CREATE TABLE IF NOT EXISTS {TABLES[seq_type]}",
-                f"CREATE TABLE {STAGE_TABLES[seq_type]}",
+                f"CREATE TABLE IF NOT EXISTS {STAGE_TABLES[seq_type]}",
             )
             for seq_type, sql in TABLE_SQL.items()
         }
@@ -247,8 +247,8 @@ class AccessionStore:
         stage = STAGE_TABLES[seq_type]
         with closing(self.connect(seq_type)) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute(f"DROP TABLE IF EXISTS {stage}")
             conn.execute(self.stage_sql[seq_type])
+            conn.execute(f"DELETE FROM {stage} WHERE dbs = ?", (db_key,))
             conn.execute("DELETE FROM accession_source_file WHERE db_key = ?", (db_key,))
             conn.executemany(
                 "INSERT INTO accession_source_file (db_key, path, size, mtime_ns) VALUES (?, ?, ?, ?)",
@@ -327,7 +327,7 @@ class AccessionStore:
                 f"INSERT INTO {table} ({columns}) SELECT {columns} FROM {stage} WHERE dbs = ?",
                 (db_key,),
             )
-            conn.execute(f"DROP TABLE {stage}")
+            conn.execute(f"DELETE FROM {stage} WHERE dbs = ?", (db_key,))
             conn.execute(
                 """
                 UPDATE accession_metadata

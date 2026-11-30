@@ -938,7 +938,7 @@ class setup_dl:
                 logging.info(f"Test mode: would process {dbs} from protein fasta files")
                 continue
             version = self.db_versions.get(dbs, {}).get("version")
-            if self.accessions.needs_rebuild("protein", dbs, files, version):
+            if self.accessions.needs_rebuild("protein", dbs, files, version, force=self.update):
                 pending.append((dbs, files, version))
         rebuilt = bool(pending)
         for dbs, files, version in pending:
