@@ -96,9 +96,10 @@ def _now():
 
 
 class AccessionStore:
-    def __init__(self, metadir, batch_size=BATCH_SIZE):
+    def __init__(self, metadir, batch_size=BATCH_SIZE, home=None):
         self.metadir = metadir
         self.batch_size = batch_size
+        self.home = os.path.abspath(home or os.path.dirname(os.path.abspath(metadir)))
         self.db_paths = {
             "protein": os.path.join(metadir, PROTEIN_DB),
             "nuc": os.path.join(metadir, NUCLEOTIDE_DB),
@@ -144,12 +145,18 @@ class AccessionStore:
     def fingerprint(self, files, version=None):
         entries = []
         for path in files or []:
+            absolute = os.path.abspath(path)
             try:
-                stat = os.stat(path)
-                entries.append([str(path), stat.st_size, stat.st_mtime_ns])
+                relative = os.path.relpath(absolute, self.home)
+            except ValueError:
+                relative = absolute
+            try:
+                size = os.stat(absolute).st_size
             except OSError:
-                entries.append([str(path), None, None])
-        payload = json.dumps({"files": sorted(entries), "version": version or ""}, sort_keys=True)
+                size = None
+            entries.append([relative, size])
+        entries.sort(key=lambda entry: entry[0])
+        payload = json.dumps({"files": entries, "version": version or ""}, sort_keys=True)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:20]
 
     def register_legacy(self, versions=None):
@@ -219,7 +226,9 @@ class AccessionStore:
                     )))
         return rows
 
-    def needs_rebuild(self, seq_type, db_key, files, version=None):
+    def needs_rebuild(self, seq_type, db_key, files, version=None, force=False):
+        if force:
+            return True
         fingerprint = self.fingerprint(files, version)
         if not os.path.exists(self.path(seq_type)):
             return True

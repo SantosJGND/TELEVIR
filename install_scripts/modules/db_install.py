@@ -178,7 +178,7 @@ class setup_dl:
         self.dbdir = home + "ref_db/"
         self.seqdir = home + "ref_fasta/"
         self.metadir = home + "metadata/"
-        self.accessions = AccessionStore(self.metadir)
+        self.accessions = AccessionStore(self.metadir, home=home)
 
         self.envs = INSTALL_PARAMS["ENVSDIR"]
         self.source = self.envs["SOURCE"]
@@ -360,7 +360,7 @@ class setup_dl:
             if self.verify_file_integrity(filepath, filename):
                 self.fastas[db_key][fname] = [filepath]
                 self.db_versions[fname] = {
-                    "version": version or self.get_file_mod_date(filepath),
+                    "version": version or filename,
                     "source_url": source_url,
                     "file_mod_date": self.get_file_mod_date(filepath)
                 }
@@ -379,7 +379,7 @@ class setup_dl:
         if self.verify_file_integrity(filepath, filename):
             self.fastas[db_key][fname] = [filepath]
             self.db_versions[fname] = {
-                "version": version or self.get_file_mod_date(filepath),
+                "version": version or filename,
                 "source_url": source_url,
                 "file_mod_date": self.get_file_mod_date(filepath)
             }
@@ -793,7 +793,7 @@ class setup_dl:
             if self.verify_file_integrity(fnuc_path, fnuc):
                 self.fastas["nuc"][db_key] = [fnuc_path]
                 self.db_versions[db_key] = {
-                    "version": self.get_file_mod_date(fnuc_path),
+                    "version": fnuc,
                     "source_url": source_url,
                     "file_mod_date": self.get_file_mod_date(fnuc_path)
                 }
@@ -832,7 +832,7 @@ class setup_dl:
         if self.verify_file_integrity(fnuc_path, fnuc):
             self.fastas["nuc"][db_key] = [fnuc_path]
             self.db_versions[db_key] = {
-                "version": self.get_file_mod_date(fnuc_path),
+                "version": fnuc,
                 "source_url": source_url,
                 "file_mod_date": self.get_file_mod_date(fnuc_path)
             }
@@ -899,7 +899,7 @@ class setup_dl:
                 logging.info(f"Test mode: would process {dbs} from nuc fasta files")
                 continue
             version = self.db_versions.get(dbs, {}).get("version")
-            if self.accessions.needs_rebuild("nuc", dbs, files, version):
+            if self.accessions.needs_rebuild("nuc", dbs, files, version, force=self.update):
                 pending.append((dbs, files, version))
         rebuilt = bool(pending)
         for dbs, files, version in pending:
@@ -1297,9 +1297,16 @@ class setup_dl:
                 if not parts:
                     continue
                 acc_full = parts[0]
-                acc = acc_full.split(".")[0]
-                acc_in_file = f"{acc}:{acc};"
-                records.append((dbs, acc, acc_in_file, None, filename))
+                acc = acc_full.split(":", 1)[0].split(".", 1)[0].rstrip(";")
+                acc_in_file = acc_full
+                taxid = None
+                for part in parts[1:]:
+                    if part.startswith("taxid="):
+                        value = part.split("=", 1)[1].rstrip(";")
+                        if value.isdigit():
+                            taxid = int(value)
+                        break
+                records.append((dbs, acc, acc_in_file, taxid, filename))
         return records
 
     def _parse_standard_fasta(self, fl, dbs, filename):
@@ -1351,10 +1358,12 @@ class setup_dl:
         try:
             if not self.accessions.scratch_has_matches(match_db):
                 match_conn = self.accessions.create_scratch(match_db)
-                acc_sets = {
-                    dbs: self.accessions.stage_accessions("nuc", dbs)
-                    for dbs in dbs_list
-                }
+                acc_maps = {dbs: {} for dbs in dbs_list}
+                for dbs in dbs_list:
+                    for acc in self.accessions.stage_accessions("nuc", dbs):
+                        for key in (acc, acc.split(".", 1)[0]):
+                            if key:
+                                acc_maps[dbs].setdefault(key, []).append(acc)
                 doc = os.path.join(acc2tax_dir, filename)
                 if os.path.isfile(doc):
                     for chunk in pd.read_csv(
@@ -1365,14 +1374,25 @@ class setup_dl:
                         names=["accession", "accession_version", "taxid", "gi"],
                     ):
                         for dbs in dbs_list:
-                            matches = chunk[chunk["accession"].isin(acc_sets[dbs])]
-                            if not matches.empty:
+                            acc_map = acc_maps[dbs]
+                            keys = list(acc_map)
+                            matches = chunk[
+                                chunk["accession"].isin(keys)
+                                | chunk["accession_version"].isin(keys)
+                            ]
+                            if matches.empty:
+                                continue
+                            rows = []
+                            for _, row in matches.iterrows():
+                                staged_accs = []
+                                for key in (row["accession_version"], row["accession"]):
+                                    staged_accs.extend(acc_map.get(key, []))
+                                for acc in dict.fromkeys(staged_accs):
+                                    rows.append((dbs, acc, row["taxid"]))
+                            if rows:
                                 match_conn.executemany(
                                     "INSERT INTO matches VALUES (?, ?, ?)",
-                                    [
-                                        (dbs, row["accession"], row["taxid"])
-                                        for _, row in matches.iterrows()
-                                    ],
+                                    rows,
                                 )
                 match_conn.commit()
                 match_conn.close()

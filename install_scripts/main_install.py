@@ -718,6 +718,10 @@ class main_setup:
 
             if os.path.isfile(f"{prepdl.seqdir}{krlib}"):
                 prepdl.fastas["nuc"][fasta_key] = [f"{prepdl.seqdir}{krlib}"]
+                prepdl.db_versions[fasta_key] = {
+                    "version": kr_entry.get("version", ""),
+                    "source_url": kr_entry.get("source_url", entry.get("url", "")),
+                }
 
             if success_install:
                 self.installed_software.append(self.software_install_string("kraken2"))
