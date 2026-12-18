@@ -220,7 +220,7 @@ docker run -v /data:/opt/televir televir sources list databases
 
 ```bash
 # From mounted volume
-docker run -v /data:/opt/televir --entrypoint python televir \
+docker run -v /data:/opt/televir --entrypoint /opt/venv/bin/python televir \
     /opt/televir/tools/sources_cli.py list databases
 ```
 

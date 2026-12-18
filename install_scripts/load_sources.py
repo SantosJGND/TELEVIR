@@ -22,18 +22,26 @@ Usage:
 """
 
 import os
-import yaml
 from pathlib import Path
 from typing import Optional, Dict, Any, Union
 
 try:
     import yaml
-    Loader = yaml.CLoader if hasattr(yaml, 'CLoader') else yaml.Loader
-    Dumper = yaml.CDumper if hasattr(yaml, 'CDumper') else yaml.Dumper
-except ImportError:
-    import yaml
-    Loader = yaml.Loader
-    Dumper = yaml.Dumper
+except ImportError as exc:
+    raise ImportError(
+        "PyYAML is required to load sources.yaml. "
+        "Install PyYAML or run with /opt/venv/bin/python."
+    ) from exc
+
+if not hasattr(yaml, "Loader"):
+    raise ImportError(
+        "PyYAML is required to load sources.yaml, but the imported 'yaml' "
+        "module is not PyYAML (it may be shadowed by install_scripts/yaml). "
+        "Install PyYAML or run with /opt/venv/bin/python."
+    )
+
+Loader = yaml.CLoader if hasattr(yaml, 'CLoader') else yaml.Loader
+Dumper = yaml.CDumper if hasattr(yaml, 'CDumper') else yaml.Dumper
 
 
 class SourceLoader:

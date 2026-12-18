@@ -211,7 +211,7 @@ run_register() {
 # Function to query source configuration
 run_sources() {
     cd /opt/televir-repo/install_scripts
-    python sources_cli.py "${@:2}"
+    /opt/venv/bin/python sources_cli.py "${@:2}"
 }
 
 # Function to display GUI status
@@ -224,7 +224,7 @@ run_status() {
 # Function to query accession databases
 run_accession() {
     cd /opt/televir-repo/install_scripts
-    python accession_db_cli.py "${@:2}"
+    /opt/venv/bin/python accession_db_cli.py "${@:2}"
 }
 
 # Main command handler

@@ -47,3 +47,18 @@ proceed with both
 - Files: `sources.yaml`, `install_scripts/install_config.py`, `tests/test_db_version.py`, `tests/test_name_mapping.py`, `SESSION_HISTORY.md`
 - Verification: `/usr/bin/python3 -m pytest` — 166 passed
 - Status: completed
+
+## 2026-12-18T16:50:23Z — Fix container sources CLI PyYAML import
+
+**Prompt**
+
+````text
+approved, implement
+````
+
+**Implementation**
+
+- Summary: switched `run_sources` and `run_accession` in `entrypoint.sh` to `/opt/venv/bin/python`; added explicit PyYAML validation and actionable `ImportError` in `load_sources.py` for missing or shadowed `yaml`; updated README post-install CLI example.
+- Files: `entrypoint.sh`, `install_scripts/load_sources.py`, `README.md`, `SESSION_HISTORY.md`
+- Verification: `cd install_scripts && /usr/bin/python3 sources_cli.py list all` — passed; `/usr/bin/python3 -S sources_cli.py list all` — clear ImportError as expected; `/usr/bin/python3 -m pytest` — 166 passed
+- Status: completed
