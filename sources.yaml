@@ -93,21 +93,21 @@ databases:
   # ---------------------------------------------------------------------------
   kraken2:
     viral:
-      url: "https://genome-idx.s3.amazonaws.com/kraken/k2_viral_20260226.tar.gz"
+      url: "https://genome-idx.s3.amazonaws.com/kraken/k2_viral_20261022.tar.gz"
       description: "Kraken2 pre-built viral database"
       file: "k2_viral_20260226.tar.gz"
       version: "20260226"
       install: true
 
     standard:
-      url: "https://genome-idx.s3.amazonaws.com/kraken/k2_standard_20260226.tar.gz"
+      url: "https://genome-idx.s3.amazonaws.com/kraken/k2_standard_20261022.tar.gz"
       description: "Kraken2 pre-built standard database"
       file: "k2_standard_20260226.tar.gz"
       version: "20260226"
       install: false
 
     standard16:
-      url: "https://genome-idx.s3.amazonaws.com/kraken/k2_standard_16_GB_20260226.tar.gz"
+      url: "https://genome-idx.s3.amazonaws.com/kraken/k2_standard_16_GB_20261022.tar.gz"
       description: "Kraken2 pre-built standard 16GB database"
       file: "k2_standard_16_GB_20260226.tar.gz"
       version: "20260226"
@@ -138,7 +138,7 @@ databases:
   # Centrifuge Databases
   # ---------------------------------------------------------------------------
   centrifuge:
-    viral:
+    viral-build:
       url: "none"
       description: "Centrifuge built viral database"
       file: refseq-viral.dust.fna.gz
