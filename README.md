@@ -376,10 +376,38 @@ Version information is captured:
 
 ---
 
+### Installation Configuration
+
+All installation settings live in `sources.yaml`. `TelevirLayout` in `install_config.py`
+is a thin compatibility wrapper exposing these values through its properties; it no longer
+stores host or software install flags itself.
+
+**Installation settings (`installation` section):**
+
+| Field | Values | Description |
+| ----- | ------ | ----------- |
+| `hosts_to_install` | list of host keys | Host genomes to download for host depletion |
+| `host_mappers` | `bwa`/`bowtie2`: `true`/`false` | Host mapper indices to build |
+| `software` | tool name: `true`/`false` | Software-specific install switches |
+| `check_index_files` | `true`/`false` | Check nucleotide index files after metadata generation |
+
+**Example:**
+
+```yaml
+installation:
+  hosts_to_install: ["hg38", "sus_scrofa"]
+  host_mappers:
+    bwa: true
+    bowtie2: false
+  software:
+    metaphlan: false
+    diamond: true
+  check_index_files: true
+```
+
 ### Database Configuration
 
-Database installation is controlled via `sources.yaml`. The `install_config.py` file
-only handles hosts and software-specific flags (kraken2, centrifuge, etc.).
+Database installation is controlled via `sources.yaml` using the `databases` section.
 
 **Configuration Options per Database:**
 
@@ -445,7 +473,7 @@ prebuilt/
 
 ### Configuration
 
-1. **Configure sources.yaml**: Add your index configuration under `prebuilt_indices`:
+**Configure sources.yaml**: Add your index configuration under `prebuilt_indices`:
 
 ```yaml
 databases:
@@ -460,12 +488,8 @@ databases:
         description: "Custom Kraken2 index"
 ```
 
-2. **Configure install_config.py**: Add the index names to the lists:
-
-```python
-PREBUILT_CENTRIFUGE_INDICES = ["my_custom"]
-PREBUILT_KRAKEN2_INDICES = ["my_custom"]
-```
+No changes to `install_config.py` are required; prebuilt indices are configured only under
+`databases.prebuilt_indices` in `sources.yaml`.
 
 ### Expected Index Files
 
@@ -476,7 +500,7 @@ PREBUILT_KRAKEN2_INDICES = ["my_custom"]
 
 - The path in `sources.yaml` is flexible - you can use any path, not just the default
 - If the prebuilt index is not found at the configured path, it will be marked as "not installed"
-- Multiple custom indices can be added to the lists
+- Multiple custom indices can be added under `databases.prebuilt_indices`
 - Default indices (viral, bacteria, eupathdb46) continue to be installed automatically via download
 
 ---

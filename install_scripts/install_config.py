@@ -1,65 +1,15 @@
+from install_scripts.load_sources import (
+    get_check_index_files,
+    get_host_mapper_install,
+    get_hosts_to_install,
+    get_prebuilt_indices_tool,
+    get_software_install,
+)
+
+
 class TelevirLayout:
-    # =============================================================================
-    # DATABASE INSTALLATION IS NOW CONTROLLED IN sources.yaml
-    # See sources.yaml 'install' and 'install_types' fields for each database entry
-    # =============================================================================
+    """Compatibility facade exposing installation settings from sources.yaml."""
 
-    # hosts ### CHECK HOST LIBRARY FILE FOR AVAILABLE HOSTS ###
-    HOSTS_TO_INSTALL = [
-        "hg38",
-        "sus_scrofa",
-        #"aedes_albopictus",
-        #"gallus_gallus",
-        #"oncorhynchus_mykiss",
-        #"salmo_salar",
-        #"bos_taurus",
-        #"neogale_vison",
-        #"marmota_marmota",
-        #"culex_pipiens",
-        #"anas_platyrhynchos",
-        #"pipistrellus_kuhlii",
-        #"phlebotomus_papatasi",
-        #"felis_catus",
-        #"canis_lupus_familiaris",
-        #"cyprinus_carpio",
-    ]
-
-    # host mappers
-    install_bowtie2_depletion = False
-    install_bwa_host = True
-
-    # classification software.
-    # NOTE: centrifuge and kraken2 installations are now controlled
-    # by the 'install' field in sources.yaml under databases.centrifuge
-    # and databases.kraken2 sections.
-    install_metaphlan = False
-    install_voyager_viral = False
-    install_krakenuniq = False
-    # NOTE: kaiju installation is now controlled
-    # by the 'install' field in sources.yaml under databases.kaiju section.
-    install_diamond = True
-    install_minimap2 = True
-    install_fastviromeexplorer = True
-    install_clark = False
-    install_blast = True
-
-    # Pre-built index configuration (list-based)
-    # Add dbnames here to check for pre-built indices during installation
-    # The corresponding entry must also be configured in sources.yaml under prebuilt_indices
-    # Example:
-    # PREBUILT_CENTRIFUGE_INDICES = ["my_custom", "another_index"]
-    # PREBUILT_KRAKEN2_INDICES = ["my_custom", "custom_kraken"]
-    PREBUILT_CENTRIFUGE_INDICES = ["fungi_curated"]
-    PREBUILT_KRAKEN2_INDICES = []
-    
-    # check files
-    check_index_files = True
-
-    # Database name mapping: install flag -> (category, yaml_name)
-    # Used to register databases with names matching sources.yaml
-    # Note: refseq_prot and refseq_gen are dynamically generated, not in sources.yaml
-    # NOTE: centrifuge and kraken2 entries are now handled by looping over
-    # sources.yaml databases with install: true
     DATABASE_NAMES = {
         # Reference databases
         # RefSeq viral
@@ -75,20 +25,10 @@ class TelevirLayout:
         "install_refseq_16s": ("ribosomal_rna", "refseq_16s"),
         "install_ribo16s": ("ribosomal_rna", "silva_16s"),
         "install_ncbi_16s": ("ribosomal_rna", "ncbi_16s"),
-        
-        # NOTE: kaiju entries are now handled by looping over
-        # sources.yaml databases with install: true
     }
 
-    # Software name mapping: install flag -> (software_name, tag)
-    # software_name: the tool name (e.g., kraken2, centrifuge)
-    # tag: specific database variant (e.g., viral, bacteria, default)
-    # NOTE: centrifuge and kraken2 entries are now handled by looping over
-    # sources.yaml databases with install: true
     SOFTWARE_NAMES = {
         "install_metaphlan": ("metaphlan", "default"),
-        # NOTE: kaiju entries are now handled by looping over
-        # sources.yaml databases with install: true
         "install_krakenuniq": ("krakenuniq", "default"),
         "install_diamond": ("diamond", "swissprot"),
         "install_voyager_viral": ("voyager", "viral"),
@@ -97,9 +37,136 @@ class TelevirLayout:
         "install_fastviromeexplorer": ("fastviromeexplorer", "viral"),
     }
 
+    @property
+    def HOSTS_TO_INSTALL(self) -> list:
+        """
+        intent: Expose selected host names for installation compatibility.
+        constraints: value is read from installation.hosts_to_install in sources.yaml.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_hosts_to_install()
 
     @property
-    def install_hosts(self):
+    def install_bowtie2_depletion(self) -> bool:
+        """
+        intent: Expose the Bowtie2 host depletion install switch.
+        constraints: value is read from installation.host_mappers.bowtie2.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_host_mapper_install("bowtie2")
+
+    @property
+    def install_bwa_host(self) -> bool:
+        """
+        intent: Expose the BWA host install switch.
+        constraints: value is read from installation.host_mappers.bwa.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_host_mapper_install("bwa")
+
+    @property
+    def install_metaphlan(self) -> bool:
+        """
+        intent: Expose the MetaPhlAn software install switch.
+        constraints: value is read from installation.software.metaphlan.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_software_install("metaphlan")
+
+    @property
+    def install_voyager_viral(self) -> bool:
+        """
+        intent: Expose the Voyager viral software install switch.
+        constraints: value is read from installation.software.voyager_viral.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_software_install("voyager_viral")
+
+    @property
+    def install_krakenuniq(self) -> bool:
+        """
+        intent: Expose the KrakenUniq software install switch.
+        constraints: value is read from installation.software.krakenuniq.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_software_install("krakenuniq")
+
+    @property
+    def install_diamond(self) -> bool:
+        """
+        intent: Expose the DIAMOND software install switch.
+        constraints: value is read from installation.software.diamond.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_software_install("diamond")
+
+    @property
+    def install_fastviromeexplorer(self) -> bool:
+        """
+        intent: Expose the FastViromeExplorer software install switch.
+        constraints: value is read from installation.software.fastviromeexplorer.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_software_install("fastviromeexplorer")
+
+    @property
+    def install_clark(self) -> bool:
+        """
+        intent: Expose the CLARK software install switch.
+        constraints: value is read from installation.software.clark.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_software_install("clark")
+
+    @property
+    def install_blast(self) -> bool:
+        """
+        intent: Expose the BLAST software install switch.
+        constraints: value is read from installation.software.blast.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_software_install("blast")
+
+    @property
+    def check_index_files(self) -> bool:
+        """
+        intent: Expose whether nucleotide index files should be checked.
+        constraints: value is read from installation.check_index_files.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_check_index_files()
+
+    @property
+    def PREBUILT_CENTRIFUGE_INDICES(self) -> list:
+        """
+        intent: Expose configured prebuilt Centrifuge index names for legacy callers.
+        constraints: names are derived from databases.prebuilt_indices.centrifuge; empty if absent.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        indices = get_prebuilt_indices_tool("centrifuge")
+        if isinstance(indices, dict):
+            return list(indices.keys())
+        return list(indices or [])
+
+    @property
+    def PREBUILT_KRAKEN2_INDICES(self) -> list:
+        """
+        intent: Expose configured prebuilt Kraken2 index names for legacy callers.
+        constraints: names are derived from databases.prebuilt_indices.kraken2; empty if absent.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        indices = get_prebuilt_indices_tool("kraken2")
+        if isinstance(indices, dict):
+            return list(indices.keys())
+        return list(indices or [])
+
+    @property
+    def install_hosts(self) -> bool:
+        """
+        intent: Determine whether any host mapper installation is enabled.
+        constraints: true when either BWA or Bowtie2 host installation is enabled.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
         if self.install_bwa_host or self.install_bowtie2_depletion:
             return True
 

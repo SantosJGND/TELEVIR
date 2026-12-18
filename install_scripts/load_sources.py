@@ -362,6 +362,41 @@ class SourceLoader:
             List of {path, description} dicts, or empty list if not configured
         """
         return self.get('request_sequences', default=[])
+
+    def get_hosts_to_install(self) -> list:
+        """
+        intent: Provide the host names selected for installation.
+        constraints: returns a list copied from installation.hosts_to_install; empty if unset or not a sequence.
+        side-effects: reads cached sources.yaml via SourceLoader.
+        """
+        hosts = self.get('installation', 'hosts_to_install', default=[])
+        if isinstance(hosts, (list, tuple)):
+            return list(hosts)
+        return []
+
+    def get_host_mapper_install(self, tool: str) -> bool:
+        """
+        intent: Report whether a host mapper index should be installed.
+        constraints: tool must match a key under installation.host_mappers; missing keys default to False.
+        side-effects: reads cached sources.yaml via SourceLoader.
+        """
+        return bool(self.get('installation', 'host_mappers', tool, default=False))
+
+    def get_software_install(self, tool: str) -> bool:
+        """
+        intent: Report whether a software install flag is enabled.
+        constraints: tool must match a key under installation.software; missing keys default to False.
+        side-effects: reads cached sources.yaml via SourceLoader.
+        """
+        return bool(self.get('installation', 'software', tool, default=False))
+
+    def get_check_index_files(self) -> bool:
+        """
+        intent: Report whether nucleotide index files should be checked.
+        constraints: missing installation.check_index_files defaults to True.
+        side-effects: reads cached sources.yaml via SourceLoader.
+        """
+        return bool(self.get('installation', 'check_index_files', default=True))
     
     def extract_version_from_string(self, s: str) -> Optional[str]:
         """Extract version from filename or URL string (case-insensitive).
@@ -617,6 +652,42 @@ def get_request_sequences() -> list:
         List of {path, description} dicts, or empty list if not configured
     """
     return get_loader().get_request_sequences()
+
+
+def get_hosts_to_install() -> list:
+    """
+    intent: Provide the host names selected for installation.
+    constraints: returns a list copied from installation.hosts_to_install; empty if unset or not a sequence.
+    side-effects: reads cached sources.yaml via the global SourceLoader.
+    """
+    return get_loader().get_hosts_to_install()
+
+
+def get_host_mapper_install(tool: str) -> bool:
+    """
+    intent: Report whether a host mapper index should be installed.
+    constraints: tool must match a key under installation.host_mappers; missing keys default to False.
+    side-effects: reads cached sources.yaml via the global SourceLoader.
+    """
+    return get_loader().get_host_mapper_install(tool)
+
+
+def get_software_install(tool: str) -> bool:
+    """
+    intent: Report whether a software install flag is enabled.
+    constraints: tool must match a key under installation.software; missing keys default to False.
+    side-effects: reads cached sources.yaml via the global SourceLoader.
+    """
+    return get_loader().get_software_install(tool)
+
+
+def get_check_index_files() -> bool:
+    """
+    intent: Report whether nucleotide index files should be checked.
+    constraints: missing installation.check_index_files defaults to True.
+    side-effects: reads cached sources.yaml via the global SourceLoader.
+    """
+    return get_loader().get_check_index_files()
 
 def extract_version_from_string(s: str) -> Optional[str]:
     """Extract version from filename or URL string (case-insensitive)."""

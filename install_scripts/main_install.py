@@ -567,7 +567,7 @@ class main_setup:
             )
 
         ######################### centrifuge (pre-built custom) ###############################
-        # Install custom pre-built indices from PREBUILT_CENTRIFUGE_INDICES list
+        # Install custom pre-built indices from sources.yaml databases.prebuilt_indices
         
         for dbname in get_prebuilt_indices_tool("centrifuge"):
 
@@ -757,7 +757,7 @@ class main_setup:
             )
 
         ########################## kraken2 (pre-built custom) ###############################
-        # Install custom pre-built indices from PREBUILT_KRAKEN2_INDICES list
+        # Install custom pre-built indices from sources.yaml databases.prebuilt_indices
         for dbname in get_prebuilt_indices_tool("kraken2"):
             success_install = sofprep.kraken2_register_prebuilt(dbname=dbname)
 

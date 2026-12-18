@@ -14,17 +14,21 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'install_scripts'))
 
-from load_sources import list_databases, list_software, list_hosts
+from load_sources import (
+    get_check_index_files,
+    get_host_mapper_install,
+    get_hosts_to_install,
+    get_prebuilt_indices_tool,
+    get_software_install,
+    list_databases,
+    list_software,
+    list_hosts,
+)
 from install_config import TelevirLayout
 
 
 class TestNameMappingConsistency:
     """Test TelevirLayout attributes match DATABASE_NAMES/SOFTWARE_NAMES keys."""
-    
-    def test_database_names_keys_match_televirlayout(self):
-        """All DATABASE_NAMES keys should be valid TelevirLayout attributes."""
-        for key in TelevirLayout.DATABASE_NAMES.keys():
-            assert hasattr(TelevirLayout, key), f"TelevirLayout missing attribute: {key}"
     
     def test_software_names_keys_match_televirlayout(self):
         """All SOFTWARE_NAMES keys should be valid TelevirLayout attributes."""
@@ -152,7 +156,7 @@ class TestTelevirStatusDatabaseLookup:
             ("kraken2/viral", True),
             ("ribosomal_rna/refseq_16s", True),
             ("ribosomal_rna/silva_16s", True),
-            ("protein/virosaurus", True),
+            ("nucleotide/virosaurus", True),
             ("protein/rvdb", True),
         ]
         
@@ -181,7 +185,7 @@ class TestTelevirStatusDatabaseLookup:
         expected_from_yaml = [
             ("protein/swissprot"),
             ("protein/rvdb"),
-            ("protein/virosaurus"),
+            ("nucleotide/virosaurus"),
             ("kraken2/viral"),
             ("ribosomal_rna/refseq_16s"),
             ("ribosomal_rna/silva_16s"),
@@ -272,25 +276,49 @@ class TestTelevirStatusSoftwareLookup:
 class TestTelevirLayoutAttributes:
     """Test TelevirLayout has expected attributes."""
     
-    def test_has_database_install_flags(self):
-        """TelevirLayout should have install_ flags for databases."""
-        expected = [
-            'install_refseq_prot', 'install_refseq_gen', 'install_swissprot',
-            'install_rvdb', 'install_virosaurus', 'install_refseq_16s', 'install_ribo16s',
-        ]
-        for attr in expected:
-            assert hasattr(TelevirLayout, attr), f"Missing attribute: {attr}"
-    
     def test_has_software_install_flags(self):
-        """TelevirLayout should have install_ flags for software."""
+        """TelevirLayout should expose current installation flag properties."""
         expected = [
-            'install_kraken2', 'install_kraken2_bacteria', 'install_kraken2_eupathdb46',
-            'install_centrifuge', 'install_centrifuge_bacteria', 'install_metaphlan',
+            'install_bowtie2_depletion', 'install_bwa_host',
+            'install_metaphlan', 'install_voyager_viral',
             'install_krakenuniq', 'install_diamond',
-            'install_voyager_viral', 'install_blast', 'install_fastviromeexplorer', 'install_voyager_viral'
+            'install_fastviromeexplorer', 'install_clark',
+            'install_blast', 'check_index_files',
         ]
         for attr in expected:
             assert hasattr(TelevirLayout, attr), f"Missing attribute: {attr}"
+
+    def test_obsolete_attributes_removed(self):
+        """Removed attributes should no longer live on TelevirLayout."""
+        assert not hasattr(TelevirLayout, 'install_minimap2')
+
+    def test_prebuilt_index_properties_are_derived_from_sources_yaml(self):
+        """Legacy prebuilt index lists should mirror sources.yaml prebuilt indices."""
+        layout = TelevirLayout()
+        centrifuge = get_prebuilt_indices_tool("centrifuge")
+        kraken2 = get_prebuilt_indices_tool("kraken2")
+        centrifuge_names = list(centrifuge.keys()) if isinstance(centrifuge, dict) else list(centrifuge)
+        kraken2_names = list(kraken2.keys()) if isinstance(kraken2, dict) else list(kraken2)
+        assert layout.PREBUILT_CENTRIFUGE_INDICES == centrifuge_names
+        assert layout.PREBUILT_KRAKEN2_INDICES == kraken2_names
+        assert layout.PREBUILT_CENTRIFUGE_INDICES == ["fungi_curated"]
+        assert layout.PREBUILT_KRAKEN2_INDICES == []
+
+    def test_layout_reads_installation_settings_from_sources_yaml(self):
+        """TelevirLayout properties should delegate to sources.yaml accessors."""
+        layout = TelevirLayout()
+        assert layout.HOSTS_TO_INSTALL == get_hosts_to_install() == ["hg38", "sus_scrofa"]
+        assert layout.install_bwa_host is get_host_mapper_install("bwa")
+        assert layout.install_bowtie2_depletion is get_host_mapper_install("bowtie2")
+        assert layout.install_metaphlan is get_software_install("metaphlan")
+        assert layout.install_voyager_viral is get_software_install("voyager_viral")
+        assert layout.install_krakenuniq is get_software_install("krakenuniq")
+        assert layout.install_diamond is get_software_install("diamond")
+        assert layout.install_fastviromeexplorer is get_software_install("fastviromeexplorer")
+        assert layout.install_clark is get_software_install("clark")
+        assert layout.install_blast is get_software_install("blast")
+        assert layout.check_index_files is get_check_index_files()
+        assert layout.install_hosts is (layout.install_bwa_host or layout.install_bowtie2_depletion)
 
 
 class TestHostMappingConsistency:

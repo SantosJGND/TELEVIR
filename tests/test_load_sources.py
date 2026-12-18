@@ -6,7 +6,9 @@ import pytest
 from load_sources import (
     get_loader, get_db_url, get_host_config, get_software_url,
     get_git_url, get_ncbi_eutils_url, list_databases, list_hosts,
-    list_software, reload, get, sources, version, last_updated
+    list_software, reload, get, sources, version, last_updated,
+    get_hosts_to_install, get_host_mapper_install, get_software_install,
+    get_check_index_files,
 )
 
 
@@ -50,6 +52,41 @@ class TestSourceLoader:
         loader1 = get_loader()
         loader2 = get_loader()
         assert loader1 is loader2
+
+
+class TestInstallationSettings:
+    """Tests for installation section accessors."""
+
+    def test_get_hosts_to_install(self):
+        """Test hosts_to_install returns configured host list."""
+        hosts = get_hosts_to_install()
+        assert hosts == ["hg38", "sus_scrofa"]
+
+    def test_get_host_mapper_install(self):
+        """Test host mapper install flags are read from sources.yaml."""
+        assert get_host_mapper_install("bwa") is True
+        assert get_host_mapper_install("bowtie2") is False
+        assert get_host_mapper_install("missing_mapper") is False
+
+    def test_get_software_install(self):
+        """Test software install flags are read from sources.yaml."""
+        assert get_software_install("diamond") is True
+        assert get_software_install("blast") is True
+        assert get_software_install("fastviromeexplorer") is True
+        assert get_software_install("metaphlan") is False
+        assert get_software_install("clark") is False
+        assert get_software_install("missing_software") is False
+
+    def test_get_check_index_files(self):
+        """Test check_index_files flag is read from sources.yaml."""
+        assert get_check_index_files() is True
+
+    def test_loader_methods_match_module_accessors(self, loader):
+        """Test SourceLoader methods delegate consistently."""
+        assert loader.get_hosts_to_install() == get_hosts_to_install()
+        assert loader.get_host_mapper_install("bwa") == get_host_mapper_install("bwa")
+        assert loader.get_software_install("diamond") == get_software_install("diamond")
+        assert loader.get_check_index_files() == get_check_index_files()
 
 
 class TestDatabaseURLs:

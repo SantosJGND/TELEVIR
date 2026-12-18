@@ -19,8 +19,9 @@ The `INSTALL_PARAMS["ENVSDIR"]` dict maps software names (e.g., "kraken2", "cent
 
 #### Database Configuration
 
-Database installation is now controlled via `sources.yaml`. The `install_config.py` file 
-only handles hosts and software-specific flags (kraken2, centrifuge, etc.).
+Database installation, hosts, and software-specific flags are controlled via `sources.yaml` 
+under the `databases` and `installation` sections. `install_config.py` provides `TelevirLayout` 
+as a thin compatibility wrapper around these settings.
 
 **Configuration Options per Database:**
 

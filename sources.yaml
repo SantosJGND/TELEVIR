@@ -6,6 +6,28 @@ version: "1.0"
 last_updated: "2026-03-21"
 
 # =============================================================================
+# INSTALLATION SETTINGS
+# =============================================================================
+
+installation:
+  hosts_to_install: ["hg38", "sus_scrofa"]
+
+  host_mappers:
+    bwa: true
+    bowtie2: false
+
+  software:
+    metaphlan: false
+    voyager_viral: false
+    krakenuniq: false
+    diamond: true
+    fastviromeexplorer: true
+    clark: false
+    blast: true
+
+  check_index_files: true
+
+# =============================================================================
 # DATABASES
 # =============================================================================
 
@@ -139,7 +161,6 @@ databases:
   # ---------------------------------------------------------------------------
   centrifuge:
     viral-build:
-      url: "none"
       description: "Centrifuge built viral database"
       file: refseq-viral.dust.fna.gz
       version: "current"
@@ -150,7 +171,7 @@ databases:
       description: "Centrifuge pre-built bacteria database - compressed"
       file: "p_compressed_2018_4_15.tar.gz"
       version: "2018_4_15"
-      install: false
+      install: true
 
     standard:
       url: "https://genome-idx.s3.amazonaws.com/centrifuge/p%2Bh%2Bv.tar.gz"

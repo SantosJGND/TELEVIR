@@ -24,7 +24,7 @@ class TestSourcesYamlKeysMatchDbInstall:
     def test_kraken2_has_required_keys(self):
         """Verify kraken2 has all keys db_install.py needs."""
         dbs = list_databases('kraken2')
-        required_keys = ['viral', 'standard', 'bacteria', 'ribo16s', 'eupathdb46']
+        required_keys = ['viral', 'standard', 'standard16', 'ribo16s', 'eupathdb46', 'pluspfp16']
         for key in required_keys:
             assert key in dbs, f"Missing key: {key}"
 
@@ -38,7 +38,7 @@ class TestSourcesYamlKeysMatchDbInstall:
     def test_centrifuge_has_required_keys(self):
         """Verify centrifuge has all keys db_install.py needs."""
         dbs = list_databases('centrifuge')
-        required_keys = ['viral', 'bacteria']
+        required_keys = ['viral-build', 'standard-compressed', 'standard']
         for key in required_keys:
             assert key in dbs, f"Missing key: {key}"
 
@@ -68,9 +68,10 @@ class TestVersionExtraction:
         """Verify Kraken2 versions are retrieved."""
         assert get_db_version('kraken2', 'viral') is not None
         assert get_db_version('kraken2', 'standard') is not None
-        assert get_db_version('kraken2', 'bacteria') is not None
+        assert get_db_version('kraken2', 'standard16') is not None
         assert get_db_version('kraken2', 'ribo16s') is not None
         assert get_db_version('kraken2', 'eupathdb46') is not None
+        assert get_db_version('kraken2', 'pluspfp16') is not None
 
     def test_kaiju_versions_are_not_none(self):
         """Verify Kaiju versions are retrieved."""
@@ -80,8 +81,9 @@ class TestVersionExtraction:
 
     def test_centrifuge_versions_are_not_none(self):
         """Verify Centrifuge versions are retrieved."""
-        assert get_db_version('centrifuge', 'viral') is not None
-        assert get_db_version('centrifuge', 'bacteria') is not None
+        assert get_db_version('centrifuge', 'viral-build') is not None
+        assert get_db_version('centrifuge', 'standard-compressed') is not None
+        assert get_db_version('centrifuge', 'standard') is not None
 
 
 class TestExtractVersionFromString:
