@@ -48,10 +48,42 @@ def test_build_complete_and_export(metadir, seq_type):
 
     outfile = os.path.join(metadir, f"{seq_type}.tsv")
     assert store.export_tsv(seq_type, outfile) is True
+    assert not os.path.exists(outfile + ".tmp")
     with open(outfile) as handle:
         lines = handle.read().splitlines()
     assert lines[0].startswith("acc\ttaxid")
     assert any(line.startswith("acc1\t123") for line in lines)
+
+
+def test_insert_batch_external_connection_transaction_ownership(metadir):
+    fasta = os.path.join(metadir, "db.fa.gz")
+    write_fasta(fasta, ["acc1"])
+    store = AccessionStore(metadir)
+    store.begin_db("protein", "db", [fasta], version="v1")
+
+    conn = store.connect("protein")
+    try:
+        store.insert_batch(
+            "protein",
+            [("db", "acc1", "", "acc1", None, fasta)],
+            conn=conn,
+        )
+        conn.rollback()
+    finally:
+        conn.close()
+    assert store.stage_accessions("protein", "db") == set()
+
+    conn = store.connect("protein")
+    try:
+        store.insert_batch(
+            "protein",
+            [("db", "acc1", "", "acc1", None, fasta)],
+            conn=conn,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert store.stage_accessions("protein", "db") == {"acc1"}
 
 
 def test_staging_is_not_visible_until_complete(metadir):

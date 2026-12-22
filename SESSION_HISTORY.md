@@ -62,3 +62,48 @@ approved, implement
 - Files: `entrypoint.sh`, `install_scripts/load_sources.py`, `README.md`, `SESSION_HISTORY.md`
 - Verification: `cd install_scripts && /usr/bin/python3 sources_cli.py list all` — passed; `/usr/bin/python3 -S sources_cli.py list all` — clear ImportError as expected; `/usr/bin/python3 -m pytest` — 166 passed
 - Status: completed
+
+## 2026-12-22T16:00:49Z — Fix and refactor protein metadata parsing
+
+**Prompt**
+
+````text
+approve
+````
+
+**Implementation**
+
+- Summary: refactored `prot_metadata()` protein parsing into `_is_refseq_protein_db()` and `_iter_protein_records()` with `.gz`/`.xz` support; recognized current and legacy RefSeq keys; fixed NCBI accession2taxid parsing to read all four columns and match versioned accessions; propagated parse/taxid failures so incomplete databases remain staged for retry.
+- Files: `install_scripts/modules/db_install.py`, `tests/test_prot_metadata.py`, `SESSION_HISTORY.md`
+- Verification: `/usr/bin/python3 -m pytest tests/test_prot_metadata.py` — 6 passed; `/usr/bin/python3 -m pytest` — 172 passed
+- Status: completed
+
+## 2026-12-22T16:19:48Z — First-pass protein metadata performance optimization
+
+**Prompt**
+
+````text
+agree, proceed without dnaio. include dependency correction and keep custom header only parser.
+````
+
+**Implementation**
+
+- Summary: converted protein FASTA parsing to binary header-only reads with minimal decoding; added persistent-connection bulk staging inserts with periodic commits and phase timing logs; loaded and indexed `taxid_desc(description)` in one transaction; streamed TSV export through an atomic temporary file; added regression tests; corrected Docker dependency from unrelated `danio` to `dnaio>=1.2.5` and declared it in requirements.
+- Files: `install_scripts/modules/db_install.py`, `install_scripts/modules/accession_store.py`, `Dockerfile`, `requirements.txt`, `tests/test_accession_store.py`, `tests/test_prot_metadata.py`, `SESSION_HISTORY.md`
+- Verification: `/usr/bin/python3 -m pytest tests/test_accession_store.py tests/test_prot_metadata.py` — 16 passed; `/usr/bin/python3 -m pytest` — 174 passed
+- Status: completed
+
+## 2026-12-22T16:37:39Z — Second-pass protein metadata optimization
+
+**Prompt**
+
+````text
+approved, implement
+````
+
+**Implementation**
+
+- Summary: added native pigz/gzip/xz + grep header-only pipeline with xopen fallback for protein FASTA parsing; streamed accession2taxid shards through xopen into pandas with precomputed key sets and vectorized queue handling; replaced pandas-backed `taxid2desc.tsv` generation with a streaming atomic writer; added `pigz` and `xz-utils` to Docker; expanded regression tests for native/fallback parsing, multi-row taxid matching, and streamed TSV generation.
+- Files: `install_scripts/modules/db_install.py`, `Dockerfile`, `tests/test_prot_metadata.py`, `SESSION_HISTORY.md`
+- Verification: `/usr/bin/python3 -m pytest tests/test_prot_metadata.py tests/test_accession_store.py` — 22 passed; `/usr/bin/python3 -m pytest` — 180 passed
+- Status: completed

@@ -6,13 +6,19 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 from contextlib import closing
 from ftplib import FTP
 from threading import Thread
 import sys
 import pandas as pd
 from install_scripts.host_library import Host
-from install_scripts.load_sources import get_db_url, get_db_version, get_db_file
+from install_scripts.load_sources import (
+    get_db_entry,
+    get_db_file,
+    get_db_url,
+    get_db_version,
+)
 from install_scripts.modules.accession_store import AccessionStore
 
 from fastq_filter import file_to_fastq_records
@@ -926,7 +932,172 @@ class setup_dl:
                 self.accessions.complete_db("nuc", dbs)
         self.accessions.export_tsv("nuc", self.metadir + outfile, force=self.update or rebuilt)
 
+    def _is_refseq_protein_db(self, db_key: str) -> bool:
+        """
+        intent: Identify protein databases that use RefSeq metadata conventions.
+        constraints: returns True for sources.yaml refseq entries with refseq_type 'protein' or legacy key 'refseq_prot'.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        if db_key == "refseq_prot":
+            return True
+        entry = get_db_entry("refseq", db_key)
+        return bool(entry and entry.get("refseq_type") == "protein")
+
+    def _native_header_pipeline_command(self, fpath: str):
+        """
+        intent: Select a native decompression and header-filter pipeline for a protein FASTA file.
+        constraints: returns (decompressor_args, grep_args) where decompressor_args is None for uncompressed files; returns None for unsupported formats or unavailable tools.
+        side-effects: checks executable availability with shutil.which; does not spawn processes.
+        """
+        grep_bin = shutil.which("grep")
+        if not grep_bin:
+            return None
+        path = os.path.abspath(fpath)
+        lower = fpath.lower()
+        decompressor = None
+        if lower.endswith((".gz", ".bgz")):
+            program = shutil.which("pigz") or shutil.which("gzip")
+            if not program:
+                return None
+            decompressor = [program, "-dc", path]
+        elif lower.endswith(".xz"):
+            program = shutil.which("xz")
+            if not program:
+                return None
+            decompressor = [program, "-dc", "--threads=0", path]
+        elif lower.endswith((".bz2", ".zst")):
+            return None
+        elif lower.endswith((".fa", ".fasta", ".fna", ".faa", ".fas", ".pep")):
+            decompressor = None
+        else:
+            return None
+        grep_args = [grep_bin, "-a", "^>"]
+        if decompressor is None:
+            grep_args.append(path)
+        return decompressor, grep_args
+
+    def _iter_protein_header_lines(self, fpath: str):
+        """
+        intent: Yield FASTA header lines as bytes using native tools when available.
+        constraints: yields lines starting with '>' including trailing newline; falls back to xopen binary line scanning when native tools or format are unsupported.
+        side-effects: reads fpath; may spawn and always reaps decompressor and grep subprocesses.
+        """
+        command = self._native_header_pipeline_command(fpath)
+        if command is None:
+            with xopen(fpath, "rb") as handle:
+                for line in handle:
+                    if line.startswith(b">"):
+                        yield line
+            return
+
+        decompressor_args, grep_args = command
+        env = os.environ.copy()
+        env["LC_ALL"] = "C"
+        decompressor = None
+        grep_proc = None
+        grep_stdout = None
+        try:
+            grep_stdin = subprocess.DEVNULL
+            if decompressor_args is not None:
+                decompressor = subprocess.Popen(
+                    decompressor_args,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    env=env,
+                )
+                grep_stdin = decompressor.stdout
+            grep_proc = subprocess.Popen(
+                grep_args,
+                stdin=grep_stdin,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=env,
+            )
+            if decompressor is not None and decompressor.stdout is not None:
+                decompressor.stdout.close()
+            grep_stdout = grep_proc.stdout
+            if grep_stdout is None:
+                raise RuntimeError(
+                    f"Failed to capture header filter output for {fpath}"
+                )
+            for line in grep_stdout:
+                if line.startswith(b">"):
+                    yield line
+            grep_stdout.close()
+            grep_stdout = None
+            grep_rc = grep_proc.wait()
+            if grep_rc not in (0, 1):
+                raise RuntimeError(
+                    f"Header filter failed for {fpath} with exit code {grep_rc}"
+                )
+            if decompressor is not None:
+                decomp_rc = decompressor.wait()
+                if decomp_rc != 0:
+                    raise RuntimeError(
+                        f"Decompression failed for {fpath} with exit code {decomp_rc}"
+                    )
+            if grep_rc == 1:
+                return
+        finally:
+            if grep_stdout is not None:
+                try:
+                    grep_stdout.close()
+                except OSError:
+                    pass
+            if decompressor is not None and decompressor.stdout is not None:
+                try:
+                    decompressor.stdout.close()
+                except OSError:
+                    pass
+            for proc in (grep_proc, decompressor):
+                if proc is None:
+                    continue
+                if proc.poll() is None:
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+    def _iter_protein_records(self, fpath: str, db_key: str):
+        """
+        intent: Yield protein accession records parsed from a compressed FASTA file.
+        constraints: fpath must be readable by native decompression/header filtering or xopen binary fallback (.gz and .xz supported); yields (db_key, acc, description, acc_in_file, None, fpath); accession and description are decoded as UTF-8 with replacement.
+        side-effects: reads the FASTA file and may run native subprocesses; propagates file, decompression, and filter errors.
+        """
+        is_refseq = self._is_refseq_protein_db(db_key)
+        for line in self._iter_protein_header_lines(fpath):
+            if not line.startswith(b">"):
+                continue
+            header = line[1:].strip()
+            parts = header.split(None, 1)
+            if not parts:
+                continue
+            acc_bytes = parts[0]
+            description = ""
+            if is_refseq:
+                start = header.find(b"[")
+                if start != -1:
+                    end = header.find(b"]", start + 1)
+                    if end != -1:
+                        description = header[start + 1:end].decode(
+                            "utf-8", errors="replace"
+                        )
+            elif db_key == "rvdb":
+                acc_parts = acc_bytes.split(b"|")
+                if len(acc_parts) >= 3:
+                    acc_bytes = acc_parts[2]
+            acc = acc_bytes.decode("utf-8", errors="replace")
+            yield (db_key, acc, description, acc, None, fpath)
+
     def prot_metadata(self):
+        """
+        intent: Build and export protein accession metadata from downloaded protein FASTA databases.
+        constraints: requires self.fastas['prot'] entries; test mode skips parsing; databases with parse or taxid failures remain incomplete for retry; staging commits periodically to bound transaction size.
+        side-effects: reads FASTA files, updates protein accession SQLite tables, writes protein_acc2taxid.tsv, sets self.meta entries, and logs phase timings.
+        """
+        total_start = time.perf_counter()
         self.accessions.register_legacy(versions=self.db_versions)
         pending = []
         for dbs, fl in self.fastas["prot"].items():
@@ -941,7 +1112,16 @@ class setup_dl:
             if self.accessions.needs_rebuild("protein", dbs, files, version, force=self.update):
                 pending.append((dbs, files, version))
         rebuilt = bool(pending)
+        logging.info(
+            "Protein metadata setup took %.2fs; %d database(s) pending",
+            time.perf_counter() - total_start,
+            len(pending),
+        )
+        failed_dbs = set()
+        parse_elapsed = 0.0
+        commit_interval = 10
         for dbs, files, version in pending:
+            db_start = time.perf_counter()
             logging.info(f"Building protein accession index for {dbs}")
             self.accessions.begin_db(
                 "protein",
@@ -950,113 +1130,196 @@ class setup_dl:
                 version=version,
                 source_url=self.db_versions.get(dbs, {}).get("source_url"),
             )
-            for fpath in files:
-                batch = []
-                with gzip.open(fpath, "rt") as fn:
-                    for line in fn:
-                        if not line.startswith(">"):
-                            continue
-                        line = line[1:].strip()
-                        parts = line.split()
-                        if not parts:
-                            continue
-                        acc = parts[0]
-                        description = ""
-                        if dbs == "refseq_prot":
-                            if "[" in line and "]" in line:
-                                description = line[line.find("[") + 1:line.find("]")]
-                        elif dbs == "rvdb":
-                            if "|" in acc:
-                                acc_parts = acc.split("|")
-                                if len(acc_parts) >= 3:
-                                    acc = acc_parts[2]
-                        batch.append((dbs, acc, description, acc, None, fpath))
+            conn = None
+            try:
+                conn = self.accessions.connect("protein")
+                batches_since_commit = 0
+                for fpath in files:
+                    batch = []
+                    for record in self._iter_protein_records(fpath, dbs):
+                        batch.append(record)
                         if len(batch) >= self.batch_size:
-                            self.accessions.insert_batch("protein", batch)
+                            self.accessions.insert_batch("protein", batch, conn=conn)
                             batch = []
-                if batch:
-                    self.accessions.insert_batch("protein", batch)
-        if pending:
-            pending_keys = [dbs for dbs, _, _ in pending]
-            self.populate_protein_taxids(pending_keys)
-            for dbs in pending_keys:
-                self.accessions.complete_db("protein", dbs)
+                            batches_since_commit += 1
+                            if batches_since_commit >= commit_interval:
+                                conn.commit()
+                                batches_since_commit = 0
+                    if batch:
+                        self.accessions.insert_batch("protein", batch, conn=conn)
+                        batches_since_commit += 1
+                        if batches_since_commit >= commit_interval:
+                            conn.commit()
+                            batches_since_commit = 0
+                conn.commit()
+            except Exception as exc:
+                if conn is not None:
+                    conn.rollback()
+                logging.error(f"Failed parsing protein fasta for {dbs}: {exc}")
+                failed_dbs.add(dbs)
+            finally:
+                if conn is not None:
+                    conn.close()
+                parse_elapsed += time.perf_counter() - db_start
+                logging.info(
+                    "Parsing/staging protein metadata for %s took %.2fs",
+                    dbs,
+                    time.perf_counter() - db_start,
+                )
+        pending_keys = [dbs for dbs, _, _ in pending if dbs not in failed_dbs]
+        taxid_elapsed = 0.0
+        if pending_keys:
+            taxid_start = time.perf_counter()
+            try:
+                taxid_failed = self.populate_protein_taxids(pending_keys)
+            except Exception as exc:
+                logging.error(f"Failed resolving protein taxids: {exc}")
+                taxid_failed = set(pending_keys)
+            failed_dbs.update(taxid_failed)
+            taxid_elapsed = time.perf_counter() - taxid_start
+            logging.info("Resolving protein taxids took %.2fs", taxid_elapsed)
+        completion_start = time.perf_counter()
+        for dbs in pending_keys:
+            if dbs in failed_dbs:
+                logging.error(f"Skipping completion for protein database {dbs} due to metadata errors")
+                continue
+            self.accessions.complete_db("protein", dbs)
+        for dbs in failed_dbs:
+            logging.error(f"Protein metadata failed for {dbs}; database remains eligible for rebuild")
+        completion_elapsed = time.perf_counter() - completion_start
+        logging.info("Completing protein metadata took %.2fs", completion_elapsed)
+        export_start = time.perf_counter()
         outfile = os.path.join(self.metadir, "protein_acc2taxid.tsv")
         self.accessions.export_tsv("protein", outfile, force=self.update or rebuilt)
         if os.path.isfile(outfile):
             for dbs in self.fastas["prot"].keys():
                 self.meta[dbs] = outfile
+        export_elapsed = time.perf_counter() - export_start
+        logging.info("Exporting protein metadata took %.2fs", export_elapsed)
+        logging.info(
+            "Protein metadata finished in %.2fs (parse=%.2fs, taxid=%.2fs, complete=%.2fs, export=%.2fs)",
+            time.perf_counter() - total_start,
+            parse_elapsed,
+            taxid_elapsed,
+            completion_elapsed,
+            export_elapsed,
+        )
 
     def populate_protein_taxids(self, dbs_list):
-        stage = self.accessions.stage_table("protein")
-        if "refseq_prot" in dbs_list:
-            with closing(self.accessions.connect("protein")) as conn:
-                self._populate_refseq_prot_taxids(conn, stage)
-        other_dbs = [dbs for dbs in dbs_list if dbs != "refseq_prot"]
-        if not other_dbs:
-            return
-        acc2tax_dir = self.get_prot()
-        threads = [
-            Thread(target=self._parse_protein_taxids_thread, args=(dci, acc2tax_dir, other_dbs))
-            for dci in range(1, 11)
-        ]
-        for th in threads:
-            th.start()
-        for th in threads:
-            th.join()
-        logging.info("Protein taxids populated")
+        """
+        intent: Resolve taxids for staged protein accessions and report databases that failed resolution.
+        constraints: dbs_list contains staged database keys; RefSeq keys use taxdump name matching, others use NCBI accession2taxid shards; returns failed keys.
+        side-effects: updates staged accession taxids, downloads/reads accession2taxid files via get_prot, and logs worker failures.
+        """
+        failed = set()
+        refseq_dbs = [dbs for dbs in dbs_list if self._is_refseq_protein_db(dbs)]
+        other_dbs = [dbs for dbs in dbs_list if dbs not in refseq_dbs]
+        if refseq_dbs:
+            stage = self.accessions.stage_table("protein")
+            try:
+                with closing(self.accessions.connect("protein")) as conn:
+                    if not self._populate_refseq_prot_taxids(conn, stage, refseq_dbs):
+                        failed.update(refseq_dbs)
+            except Exception as exc:
+                logging.error(f"RefSeq protein taxid resolution failed: {exc}")
+                failed.update(refseq_dbs)
+        if other_dbs:
+            acc2tax_dir = self.get_prot()
+            worker_errors = []
+            threads = [
+                Thread(
+                    target=self._parse_protein_taxids_thread,
+                    args=(dci, acc2tax_dir, other_dbs),
+                    kwargs={"errors": worker_errors},
+                )
+                for dci in range(1, 11)
+            ]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join()
+            for filename, err in worker_errors:
+                logging.error(f"protein taxid worker failed for {filename}: {err}")
+            if worker_errors:
+                failed.update(other_dbs)
+            logging.info("Protein taxids populated")
+        return failed
 
-    def _populate_refseq_prot_taxids(self, conn, stage):
-        taxid2desc_path = self.metadir + "taxid2desc.tsv"
+    def _populate_refseq_prot_taxids(self, conn, stage, refseq_dbs):
+        """
+        intent: Assign taxids to staged RefSeq protein accessions from organism descriptions matched against taxdump names.
+        constraints: refseq_dbs must be a non-empty list of staged database keys; returns False if taxid2desc.tsv is unavailable; only rows for refseq_dbs are updated.
+        side-effects: may generate taxid2desc.tsv from taxdump, bulk-loads and indexes a temporary taxid_desc table in one transaction, updates staged taxids, and drops the temporary table.
+        """
+        if not refseq_dbs:
+            return True
+        taxid2desc_path = os.path.join(self.metadir, "taxid2desc.tsv")
         if not os.path.isfile(taxid2desc_path):
             logging.warning(f"taxid2desc.tsv not found at {taxid2desc_path}, generating from taxdump")
-            self._generate_taxid2desc_from_taxdump(conn)
-            if not os.path.isfile(taxid2desc_path):
+            if not self._generate_taxid2desc_from_taxdump(conn):
                 logging.error("Failed to generate taxid2desc.tsv")
-                return
+                return False
+        if not os.path.isfile(taxid2desc_path):
+            logging.error(f"taxid2desc.tsv not found at {taxid2desc_path}")
+            return False
         conn.execute("CREATE TABLE IF NOT EXISTS taxid_desc (taxid INTEGER PRIMARY KEY, description TEXT)")
-        conn.execute("DELETE FROM taxid_desc")
-        batch = []
-        with open(taxid2desc_path, "r") as f:
-            f.readline()
-            for line in f:
-                parts = line.strip().split("\t")
-                if len(parts) >= 2:
-                    try:
-                        taxid = int(parts[0])
-                        description = parts[1]
-                        batch.append((taxid, description))
-                        if len(batch) >= self.batch_size:
-                            conn.executemany("INSERT OR REPLACE INTO taxid_desc (taxid, description) VALUES (?, ?)", batch)
-                            conn.commit()
-                            batch = []
-                    except ValueError:
-                        continue
-        if batch:
-            conn.executemany("INSERT OR REPLACE INTO taxid_desc (taxid, description) VALUES (?, ?)", batch)
-            conn.commit()
-        conn.execute(f"""
-            UPDATE {stage}
-            SET taxid = (
-                SELECT t.taxid
-                FROM taxid_desc t
-                WHERE t.description = {stage}.description
+        try:
+            conn.execute("DELETE FROM taxid_desc")
+            batch = []
+            with open(taxid2desc_path, "r") as f:
+                f.readline()
+                for line in f:
+                    parts = line.strip().split("\t")
+                    if len(parts) >= 2:
+                        try:
+                            taxid = int(parts[0])
+                            description = parts[1]
+                            batch.append((taxid, description))
+                            if len(batch) >= self.batch_size:
+                                conn.executemany("INSERT OR REPLACE INTO taxid_desc (taxid, description) VALUES (?, ?)", batch)
+                                batch = []
+                        except ValueError:
+                            continue
+            if batch:
+                conn.executemany("INSERT OR REPLACE INTO taxid_desc (taxid, description) VALUES (?, ?)", batch)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_taxid_desc_description "
+                "ON taxid_desc(description)"
             )
-            WHERE dbs = 'refseq_prot' AND description IS NOT NULL AND description != ''
-        """)
-        conn.commit()
-        matched = conn.execute(
-            f"SELECT COUNT(*) FROM {stage} WHERE dbs = 'refseq_prot' AND taxid IS NOT NULL"
-        ).fetchone()[0]
-        total = conn.execute(
-            f"SELECT COUNT(*) FROM {stage} WHERE dbs = 'refseq_prot'"
-        ).fetchone()[0]
-        logging.info(f"refseq_prot: {matched}/{total} accessions matched to taxid")
-        conn.execute("DROP TABLE IF EXISTS taxid_desc")
+            placeholders = ", ".join("?" for _ in refseq_dbs)
+            conn.execute(f"""
+                UPDATE {stage}
+                SET taxid = (
+                    SELECT t.taxid
+                    FROM taxid_desc t
+                    WHERE t.description = {stage}.description
+                )
+                WHERE dbs IN ({placeholders}) AND description IS NOT NULL AND description != ''
+            """, tuple(refseq_dbs))
+            conn.commit()
+            for dbs in refseq_dbs:
+                matched = conn.execute(
+                    f"SELECT COUNT(*) FROM {stage} WHERE dbs = ? AND taxid IS NOT NULL",
+                    (dbs,),
+                ).fetchone()[0]
+                total = conn.execute(
+                    f"SELECT COUNT(*) FROM {stage} WHERE dbs = ?",
+                    (dbs,),
+                ).fetchone()[0]
+                logging.info(f"{dbs}: {matched}/{total} accessions matched to taxid")
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("DROP TABLE IF EXISTS taxid_desc")
+            conn.commit()
+        return True
 
     def _generate_taxid2desc_from_taxdump(self, conn):
         """
-        Generate taxid2desc.tsv from taxdump names.dmp if available.
+        intent: Generate taxid2desc.tsv from NCBI taxdump names.dmp for RefSeq taxid resolution.
+        constraints: searches self.metadir for names.dmp; streams scientific names keeping the first occurrence per taxid; returns True only when taxid2desc.tsv is written successfully.
+        side-effects: reads names.dmp, writes a temporary TSV, and atomically replaces metadata/taxid2desc.tsv; removes the temporary file on failure.
         """
         taxdump_dir = None
         
@@ -1067,74 +1330,128 @@ class setup_dl:
         
         if not taxdump_dir:
             logging.warning("taxdump not found in metadata directory")
-            return
+            return False
         
         names_dmp = os.path.join(taxdump_dir, "names.dmp")
         if not os.path.isfile(names_dmp):
             logging.warning(f"names.dmp not found at {names_dmp}")
-            return
+            return False
         
-        outfile = self.metadir + "taxid2desc.tsv"
-        
-        data = []
-        with open(names_dmp, "r") as f:
-            for line in f:
-                parts = line.strip().split("|")
-                if len(parts) >= 4:
+        outfile = os.path.join(self.metadir, "taxid2desc.tsv")
+        tmp_outfile = f"{outfile}.tmp"
+        seen_taxids = set()
+        try:
+            with open(names_dmp, "r") as source, open(
+                tmp_outfile, "w", newline=""
+            ) as target:
+                target.write("taxid\tdescription\n")
+                for line in source:
+                    parts = line.strip().split("|")
+                    if len(parts) < 4:
+                        continue
                     try:
                         taxid = int(parts[0].strip())
                         name = parts[1].strip()
                         name_class = parts[3].strip()
-                        
-                        if name_class == "scientific name":
-                            data.append({"taxid": taxid, "description": name})
                     except (ValueError, IndexError):
                         continue
-        
-        if data:
-            df = pd.DataFrame(data)
-            df = df.drop_duplicates(subset="taxid")
-            df = df.sort_values("taxid")
-            df.to_csv(outfile, sep="\t", index=False)
-            logging.info(f"Generated taxid2desc.tsv at {outfile}")
-        else:
+                    if name_class != "scientific name" or taxid in seen_taxids:
+                        continue
+                    seen_taxids.add(taxid)
+                    target.write(f"{taxid}\t{name}\n")
+            if seen_taxids:
+                os.replace(tmp_outfile, outfile)
+                logging.info(f"Generated taxid2desc.tsv at {outfile}")
+                return True
+            os.remove(tmp_outfile)
             logging.warning("Failed to generate taxid2desc.tsv")
+            return False
+        except Exception:
+            if os.path.exists(tmp_outfile):
+                os.remove(tmp_outfile)
+            raise
 
-    def _parse_protein_taxids_thread(self, dci, acc2tax_dir, dbs_list, chunksize=int(5e5)):
+    def _parse_protein_taxids_thread(self, dci, acc2tax_dir, dbs_list, chunksize=int(5e5), errors=None):
+        """
+        intent: Match staged protein accessions for given databases against one NCBI accession2taxid shard and update taxids.
+        constraints: dci selects prot.accession2taxid.FULL.{dci}.gz; missing or unreadable shards are recorded in errors; only staged accessions for dbs_list are updated.
+        side-effects: reads compressed accession2taxid data, creates and removes a scratch SQLite DB, updates staged taxids, and appends worker errors.
+        """
         match_db = os.path.join(self.metadir, f"matches_{dci}.db")
-        if not self.accessions.scratch_has_matches(match_db):
-            match_conn = self.accessions.create_scratch(match_db)
-            acc_sets = {
-                dbs: self.accessions.stage_accessions("protein", dbs)
-                for dbs in dbs_list
-            }
+        try:
             doc = os.path.join(acc2tax_dir, f"prot.accession2taxid.FULL.{dci}.gz")
-            if os.path.isfile(doc):
+            if not os.path.isfile(doc):
+                raise FileNotFoundError(f"Required accession2taxid file not found: {doc}")
+            if not self.accessions.scratch_has_matches(match_db):
+                match_conn = self.accessions.create_scratch(match_db)
                 try:
-                    for chunk in pd.read_csv(
-                        doc, compression="gzip", sep="\t",
-                        chunksize=chunksize, names=["acc", "taxid"],
-                    ):
-                        for dbs in dbs_list:
-                            matches = chunk[chunk["acc"].isin(acc_sets[dbs])]
-                            if not matches.empty:
-                                match_conn.executemany(
-                                    "INSERT INTO matches VALUES (?, ?, ?)",
-                                    [
-                                        (dbs, row["acc"], row["taxid"])
-                                        for _, row in matches.iterrows()
-                                    ],
-                                )
-                except Exception as e:
-                    logging.error(f"Error processing {doc}: {e}")
-            match_conn.commit()
-            match_conn.close()
-        for dbs in dbs_list:
-            matches = self.accessions.read_scratch_matches(match_db, dbs)
-            self.accessions.update_taxids(
-                "protein", [(dbs, acc, taxid) for acc, taxid in matches]
-            )
-        self.accessions.remove_scratch(match_db)
+                    acc_maps = {}
+                    key_sets = {}
+                    for dbs in dbs_list:
+                        acc_map = {}
+                        for acc in self.accessions.stage_accessions("protein", dbs):
+                            for key in (acc, acc.split(".", 1)[0]):
+                                if key:
+                                    acc_map.setdefault(key, []).append(acc)
+                        acc_maps[dbs] = acc_map
+                        key_sets[dbs] = set(acc_map)
+                    with xopen(doc, "rb", threads=1) as stream:
+                        for chunk in pd.read_csv(
+                            stream,
+                            compression=None,
+                            sep="\t",
+                            chunksize=chunksize,
+                            names=["accession", "accession_version", "taxid", "gi"],
+                            skiprows=1,
+                            dtype={"accession": str, "accession_version": str},
+                            usecols=["accession", "accession_version", "taxid"],
+                        ):
+                            for dbs in dbs_list:
+                                acc_map = acc_maps[dbs]
+                                keys = key_sets[dbs]
+                                if not keys:
+                                    continue
+                                matches = chunk[
+                                    chunk["accession"].isin(keys)
+                                    | chunk["accession_version"].isin(keys)
+                                ]
+                                if matches.empty:
+                                    continue
+                                rows = []
+                                for accession, accession_version, taxid in matches.itertuples(
+                                    index=False, name=None
+                                ):
+                                    staged_accs = []
+                                    for key in (accession, accession_version):
+                                        if pd.isna(key):
+                                            continue
+                                        staged_accs.extend(acc_map.get(str(key), []))
+                                    if not staged_accs or pd.isna(taxid):
+                                        continue
+                                    try:
+                                        taxid = int(taxid)
+                                    except (TypeError, ValueError):
+                                        continue
+                                    for acc in dict.fromkeys(staged_accs):
+                                        rows.append((dbs, acc, taxid))
+                                if rows:
+                                    match_conn.executemany(
+                                        "INSERT INTO matches VALUES (?, ?, ?)", rows
+                                    )
+                    match_conn.commit()
+                finally:
+                    match_conn.close()
+            for dbs in dbs_list:
+                matches = self.accessions.read_scratch_matches(match_db, dbs)
+                self.accessions.update_taxids(
+                    "protein", [(dbs, acc, taxid) for acc, taxid in matches]
+                )
+        except Exception as exc:
+            logging.error(f"protein taxid worker {dci} raised: {exc}")
+            if errors is not None:
+                errors.append((f"prot.accession2taxid.FULL.{dci}.gz", str(exc)))
+        finally:
+            self.accessions.remove_scratch(match_db)
 
     def get_prot(self):
         """

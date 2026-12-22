@@ -270,20 +270,37 @@ class AccessionStore:
             conn.commit()
         return fingerprint
 
-    def insert_batch(self, seq_type, records):
-        records = list(records)
+    def insert_batch(self, seq_type, records, conn=None):
+        """
+        intent: Insert records into the staging table for a sequence type.
+        constraints: records may be any iterable; when conn is supplied the caller owns commit/rollback and connection lifecycle; when conn is None this method commits and closes its own connection per batch.
+        side-effects: writes staging rows; when owning the connection, commits each batch and closes the connection.
+        """
+        if not isinstance(records, list):
+            records = list(records)
         if not records:
             return
         stage = STAGE_TABLES[seq_type]
         columns = ", ".join(COLUMNS[seq_type])
         placeholders = ", ".join("?" for _ in COLUMNS[seq_type])
-        with closing(self.connect(seq_type)) as conn:
+        owns_conn = conn is None
+        if owns_conn:
+            conn = self.connect(seq_type)
+        try:
             for start in range(0, len(records), self.batch_size):
                 conn.executemany(
                     f"INSERT OR IGNORE INTO {stage} ({columns}) VALUES ({placeholders})",
                     records[start:start + self.batch_size],
                 )
-                conn.commit()
+                if owns_conn:
+                    conn.commit()
+        except Exception:
+            if owns_conn:
+                conn.rollback()
+            raise
+        finally:
+            if owns_conn:
+                conn.close()
 
     def stage_accessions(self, seq_type, db_key):
         stage = STAGE_TABLES[seq_type]
@@ -377,6 +394,11 @@ class AccessionStore:
             os.remove(path)
 
     def export_tsv(self, seq_type, outfile, force=False):
+        """
+        intent: Export accession-to-taxid rows as a tab-separated file.
+        constraints: returns False when force is False and outfile exists, or when the sequence-type database does not exist; preserves existing column order and writes empty strings for NULL values.
+        side-effects: streams query rows to a temporary file beside outfile and atomically replaces outfile on success; removes the temporary file on failure.
+        """
         if not force and os.path.exists(outfile):
             return False
         if not os.path.exists(self.path(seq_type)):
@@ -388,14 +410,22 @@ class AccessionStore:
         else:
             header = ("acc", "taxid", "file", "acc_in_file")
             query = f"SELECT acc, taxid, file, acc_in_file FROM {table}"
-        with closing(self.connect(seq_type)) as conn:
-            rows = conn.execute(query).fetchall()
         os.makedirs(os.path.dirname(os.path.abspath(outfile)), exist_ok=True)
-        with open(outfile, "w", newline="") as handle:
-            writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
-            writer.writerow(header)
-            for row in rows:
-                writer.writerow(["" if value is None else str(value) for value in row])
+        tmp_outfile = f"{outfile}.tmp"
+        try:
+            with closing(self.connect(seq_type)) as conn:
+                with open(tmp_outfile, "w", newline="") as handle:
+                    writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
+                    writer.writerow(header)
+                    for row in conn.execute(query):
+                        writer.writerow([
+                            "" if value is None else str(value) for value in row
+                        ])
+            os.replace(tmp_outfile, outfile)
+        except Exception:
+            if os.path.exists(tmp_outfile):
+                os.remove(tmp_outfile)
+            raise
         return True
 
     def counts(self):
