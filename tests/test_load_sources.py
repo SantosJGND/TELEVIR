@@ -8,7 +8,7 @@ from load_sources import (
     get_git_url, get_ncbi_eutils_url, list_databases, list_hosts,
     list_software, reload, get, sources, version, last_updated,
     get_hosts_to_install, get_host_mapper_install, get_software_install,
-    get_check_index_files,
+    get_check_index_files, get_metadata_config,
 )
 
 
@@ -87,6 +87,34 @@ class TestInstallationSettings:
         assert loader.get_host_mapper_install("bwa") == get_host_mapper_install("bwa")
         assert loader.get_software_install("diamond") == get_software_install("diamond")
         assert loader.get_check_index_files() == get_check_index_files()
+
+
+class TestMetadataConfigs:
+    """Tests for per-database protein metadata configuration."""
+
+    def test_uniref_metadata_config(self):
+        config = get_metadata_config("protein", "uniref90")
+        assert config == {
+            "enabled": True,
+            "parser": "uniref",
+            "taxid_source": "header",
+        }
+
+    def test_swissprot_metadata_config(self):
+        config = get_metadata_config("protein", "swissprot")
+        assert config == {
+            "enabled": True,
+            "parser": "swissprot",
+            "taxid_source": "accession2taxid",
+        }
+
+    def test_refseq_metadata_config(self):
+        config = get_metadata_config("refseq", "viral_protein")
+        assert config == {
+            "enabled": True,
+            "parser": "refseq",
+            "taxid_source": "taxdump",
+        }
 
 
 class TestDatabaseURLs:

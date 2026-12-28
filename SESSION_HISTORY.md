@@ -107,3 +107,47 @@ approved, implement
 - Files: `install_scripts/modules/db_install.py`, `Dockerfile`, `tests/test_prot_metadata.py`, `SESSION_HISTORY.md`
 - Verification: `/usr/bin/python3 -m pytest tests/test_prot_metadata.py tests/test_accession_store.py` — 22 passed; `/usr/bin/python3 -m pytest` — 180 passed
 - Status: completed
+
+## 2026-12-28T11:44:24Z — Scalable resumable protein metadata phase
+
+**Prompt**
+
+````text
+problems: 1. protein metadata still very slow and gets killed: 22-Dec-26 17:16:54 - virosaurus download success: True
+22-Dec-26 17:16:57 - viral.protein.faa found and verified.
+22-Dec-26 17:17:02 - viral.genome.fna.gz found and verified.
+22-Dec-26 17:17:02 - Taxdump already extracted, skipping download
+22-Dec-26 17:17:29 - Protein metadata setup took 27.18s; 2 database(s) pending
+22-Dec-26 17:17:29 - Building protein accession index for uniref90
+23-Dec-26 21:29:11 - Parsing/staging protein metadata for uniref90 took 101501.08s
+23-Dec-26 21:29:11 - Building protein accession index for swissprot
+23-Dec-26 21:29:48 - Parsing/staging protein metadata for swissprot took 36.94s
+/entrypoint.sh: line 70:    23 Killed                  /opt/venv/bin/python main.py --docker --envs --setup_conda --seqdl --soft --partial  (note de datetime); 2. database specific protein indices are being rebuilt after OOM kill: 28-Dec-26 10:53:00 - GCF_000001405.40_GRCh38.p14_genomic.fna.gz found and verified.
+28-Dec-26 10:53:00 - host hg38 download success: True
+28-Dec-26 10:53:26 - GCF_054392235.1_Sscrofa_HxYL_maternal_Yorkshire_Landrace_v2.0_genomic.fna.gz found and verified.
+28-Dec-26 10:53:26 - host sus_scrofa download success: True
+28-Dec-26 10:53:26 - bacteria.16SrRNA.fna.gz found and verified.
+28-Dec-26 10:53:26 - refseq_16s download success: True
+28-Dec-26 10:53:29 - SILVA_138.1_LSURef_NR99_tax_silva.fasta.gz found and verified.
+28-Dec-26 10:53:29 - silva_16s download success: True
+28-Dec-26 10:53:32 - 16S_ribosomal_RNA.tar.gz found and verified.
+28-Dec-26 10:53:32 - ncbi_16s download success: True
+28-Dec-26 11:08:17 - uniref90.fasta.gz found and verified.
+28-Dec-26 11:08:17 - uniref90 download success: True
+28-Dec-26 11:08:22 - swissprot.gz found and verified.
+28-Dec-26 11:08:22 - swissprot download success: True
+28-Dec-26 11:08:23 - virosaurus90_vertebrate-20200330.fas.gz found and verified.
+28-Dec-26 11:08:23 - virosaurus download success: True
+28-Dec-26 11:08:26 - viral.protein.faa found and verified.
+28-Dec-26 11:08:33 - viral.genome.fna.gz found and verified.
+28-Dec-26 11:08:33 - Taxdump already extracted, skipping download
+28-Dec-26 11:09:04 - Protein metadata setup took 31.20s; 2 database(s) pending
+28-Dec-26 11:09:04 - Building protein accession index for uniref90; meaning that we are waiting to finsih to save them. proposal on speed: if indices are saved first, maybe searching for metadata in aggregate could save time. task: study and explore solutions.
+````
+
+**Implementation**
+
+- Summary: moved protein metadata after index/registry persistence; added a metadata source manifest and standalone `metadata` command; added per-database metadata parser/taxid-source configuration; introduced resumable `parsed` state; made staging append-only and deduplicated on completion; added UniRef/SwissProt parsing with header taxid extraction; shared one accession lookup across taxid workers instead of per-thread maps; guarded optional BLAST taxid maps.
+- Files: `sources.yaml`, `install_scripts/load_sources.py`, `install_scripts/modules/accession_store.py`, `install_scripts/modules/db_install.py`, `install_scripts/main_install.py`, `main.py`, `entrypoint.sh`, `tests/test_prot_metadata.py`, `tests/test_accession_store.py`, `tests/test_load_sources.py`, `SESSION_HISTORY.md`
+- Verification: `/usr/bin/python3 -m pytest` — 190 passed; `py_compile`, `bash -n entrypoint.sh`, YAML load check passed
+- Status: completed

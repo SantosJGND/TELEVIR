@@ -13,6 +13,21 @@ def get_args():
         subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
         subparsers.add_parser("status", help="Launch GUI status display")
+        metadata_parser = subparsers.add_parser(
+            "metadata", help="Build protein accession metadata"
+        )
+        metadata_parser.add_argument(
+            "--db",
+            action="append",
+            default=None,
+            help="Protein database key to process (repeatable)",
+        )
+        metadata_parser.add_argument(
+            "--force",
+            action="store_true",
+            default=False,
+            help="Force reparsing selected protein databases",
+        )
 
         parser.add_argument(
             "--docker", action="store_true", default=False, help="docker installation"
@@ -142,6 +157,18 @@ def main():
     ENVS_PARAMS["SOURCE"] = SOURCE
     ENVS_PARAMS["ENVSDIR"] = ENVDIR
     ENVS_PARAMS["YMLDIR"] = CWD + "/install_scripts/yaml/"
+
+    if args.command == "metadata":
+        from install_scripts.modules.db_install import setup_dl
+
+        dl_manager = setup_dl(
+            INSTALL_PARAMS,
+            update=(args.update or getattr(args, "force", False)),
+            test=args.test,
+        )
+        dl_manager.load_protein_source_manifest()
+        dl_manager.prot_metadata(databases=getattr(args, "db", None))
+        return
 
     ###
     from install_scripts.main_install import main_setup

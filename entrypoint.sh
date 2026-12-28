@@ -214,6 +214,13 @@ run_sources() {
     /opt/venv/bin/python sources_cli.py "${@:2}"
 }
 
+# Function to build protein metadata
+run_metadata() {
+    echo "---> Running TELE-Vir protein metadata..."
+    cd /opt/televir-repo
+    /opt/venv/bin/python main.py metadata "${@:2}"
+}
+
 # Function to display GUI status
 run_status() {
     echo "---> Starting TELE-Vir Status GUI..."
@@ -260,6 +267,10 @@ case "$1" in
         echo "---> Command: sources (query source configuration)"
         run_sources "$@"
     ;;
+    metadata)
+        echo "---> Command: metadata (build protein accession metadata)"
+        run_metadata "$@"
+    ;;
     status)
         echo "---> Command: status (GUI status display)"
         echo "     This will display GUI with databases and software status"
@@ -270,7 +281,7 @@ case "$1" in
         run_accession "$@"
     ;;
     *)
-        echo "Usage: $0 {move|install|update|check|register|sources|accession|status} [options]"
+        echo "Usage: $0 {move|install|update|check|register|sources|accession|metadata|status} [options]"
         echo ""
         echo "Commands:"
         echo "  move     - Install TELE-Vir (repo in image, data to volume)"
@@ -280,6 +291,7 @@ case "$1" in
         echo "  register - Re-register databases (after manual changes)"
         echo "  sources  - Query source configuration (list databases, hosts, software)"
         echo "  accession - Query accession databases (summary, list, search, coverage)"
+        echo "  metadata - Build protein accession metadata"
         echo "  status   - Display GUI status (databases and software)"
         echo ""
         echo "Directory Structure:"
@@ -307,6 +319,10 @@ case "$1" in
         echo "  docker run televir sources list databases -u"
         echo "  docker run televir sources get database kraken2 viral"
         echo "  docker run televir sources validate"
+        echo ""
+        echo "  # Build protein metadata"
+        echo "  docker run -v /data:/opt/televir televir metadata"
+        echo "  docker run -v /data:/opt/televir televir metadata --db uniref90"
         echo ""
         echo "  # Query accession databases"
         echo "  docker run -v /data:/opt/televir televir accession summary"

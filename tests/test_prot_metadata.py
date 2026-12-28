@@ -275,12 +275,95 @@ def test_generate_taxid2desc_missing_taxdump_returns_false(prep):
     assert not os.path.exists(os.path.join(prep.metadir, "taxid2desc.tsv.tmp"))
 
 
-def test_prot_metadata_failure_leaves_staging(prep, monkeypatch):
+def test_prot_metadata_failure_leaves_parsed(prep, monkeypatch):
     fasta = add_protein_db(prep, "swissprot", ["P12345 protein"])
     monkeypatch.setattr(prep, "populate_protein_taxids", lambda dbs_list: set(dbs_list))
 
     prep.prot_metadata()
 
     metadata = {row["db_key"]: row for row in prep.accessions.metadata()}
-    assert metadata["swissprot"]["state"] == "staging"
+    assert metadata["swissprot"]["state"] == "parsed"
     assert prep.accessions.needs_rebuild("protein", "swissprot", [fasta], "v1")
+    assert not prep.accessions.needs_parse("protein", "swissprot", [fasta], "v1")
+
+
+def test_prot_metadata_uniref_header_taxid_skips_accession_scan(prep, monkeypatch):
+    fasta = add_protein_db(
+        prep,
+        "uniref90",
+        ["UniRef90_ACC1 Cluster: example n=1 TaxID=123 RepID=ACC1"],
+    )
+
+    def fail_get_prot():
+        raise AssertionError("get_prot should not be called for header taxids")
+
+    monkeypatch.setattr(prep, "get_prot", fail_get_prot)
+    prep.prot_metadata()
+
+    rows = prep.accessions.search("UniRef90_ACC1", "uniref90")
+    assert len(rows) == 1
+    assert rows[0][3] == 123
+    assert not prep.accessions.needs_parse(
+        "protein", "uniref90", [fasta], "v1"
+    )
+
+
+def test_prot_metadata_resumes_from_parsed_without_reparse(prep, monkeypatch):
+    fasta = add_protein_db(prep, "swissprot", ["P12345 protein"])
+    monkeypatch.setattr(prep, "populate_protein_taxids", lambda dbs_list: set(dbs_list))
+    prep.prot_metadata()
+    assert prep.accessions.metadata_state("protein", "swissprot") == "parsed"
+
+    def fail_iter(*args, **kwargs):
+        raise AssertionError("parsed database should not be reparsed")
+
+    monkeypatch.setattr(prep, "_iter_protein_records", fail_iter)
+    monkeypatch.setattr(prep, "populate_protein_taxids", lambda dbs_list: set())
+    prep.prot_metadata()
+
+    assert prep.accessions.metadata_state("protein", "swissprot") == "complete"
+    assert not prep.accessions.needs_rebuild("protein", "swissprot", [fasta], "v1")
+
+
+def test_iter_protein_records_swissprot_normalizes_accession(prep):
+    fasta = add_protein_db(
+        prep,
+        "swissprot",
+        ["sp|P12345|NAME protein description"],
+    )
+    assert list(prep._iter_protein_records(fasta, "swissprot")) == [
+        (
+            "swissprot",
+            "P12345",
+            "",
+            "sp|P12345|NAME",
+            None,
+            fasta,
+        )
+    ]
+
+
+def test_protein_source_manifest_roundtrip(prep):
+    fasta = add_protein_db(prep, "swissprot", ["P12345 protein"])
+    manifest_path = prep.write_protein_source_manifest()
+    assert os.path.isfile(manifest_path)
+
+    params = {
+        "HOME": prep.home,
+        "ENVSDIR": {"SOURCE": "", "ROOT": os.path.join(prep.home, "environments")},
+        "REQUEST_REFERENCES": {"FILES": []},
+    }
+    restored = setup_dl(params)
+    assert restored.load_protein_source_manifest() is True
+    assert restored.fastas["prot"]["swissprot"] == [fasta]
+    assert restored.db_versions["swissprot"]["version"] == "v1"
+
+
+def test_resolve_optional_taxid_map_only_returns_existing_file(tmp_path):
+    from install_scripts.main_install import resolve_optional_taxid_map
+
+    missing = str(tmp_path / "missing.map")
+    assert resolve_optional_taxid_map(missing) == ""
+    existing = tmp_path / "present.map"
+    existing.write_text("")
+    assert resolve_optional_taxid_map(str(existing)) == str(existing)

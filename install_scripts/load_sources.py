@@ -405,6 +405,44 @@ class SourceLoader:
         side-effects: reads cached sources.yaml via SourceLoader.
         """
         return bool(self.get('installation', 'check_index_files', default=True))
+
+    def get_metadata_config(self, category: str, name: str) -> Dict[str, Any]:
+        """
+        intent: Return normalized protein metadata parser and taxid-source settings.
+        constraints: metadata.enabled defaults to True; parser and taxid_source are inferred from database category/name when absent.
+        side-effects: reads cached sources.yaml via SourceLoader.
+        """
+        entry = self.get_db_entry(category, name) or {}
+        config = entry.get("metadata") or {}
+        parser = config.get("parser")
+        if not parser:
+            if category == "refseq" and (
+                name == "refseq_prot" or entry.get("refseq_type") == "protein"
+            ):
+                parser = "refseq"
+            elif name == "rvdb" or name.startswith("rvdb"):
+                parser = "rvdb"
+            elif name.startswith("uniref"):
+                parser = "uniref"
+            elif name.startswith("swissprot"):
+                parser = "swissprot"
+            else:
+                parser = "standard"
+        taxid_source = config.get("taxid_source")
+        if not taxid_source:
+            if parser == "refseq":
+                taxid_source = "taxdump"
+            elif parser == "uniref":
+                taxid_source = "header"
+            elif parser in ("rvdb", "swissprot", "standard"):
+                taxid_source = "accession2taxid"
+            else:
+                taxid_source = "none"
+        return {
+            "enabled": bool(config.get("enabled", True)),
+            "parser": parser,
+            "taxid_source": taxid_source,
+        }
     
     def extract_version_from_string(self, s: str) -> Optional[str]:
         """Extract version from filename or URL string (case-insensitive).
@@ -696,6 +734,15 @@ def get_check_index_files() -> bool:
     side-effects: reads cached sources.yaml via the global SourceLoader.
     """
     return get_loader().get_check_index_files()
+
+
+def get_metadata_config(category: str, name: str) -> Dict[str, Any]:
+    """
+    intent: Return normalized protein metadata parser and taxid-source settings.
+    constraints: metadata.enabled defaults to True; parser and taxid_source are inferred from database category/name when absent.
+    side-effects: reads cached sources.yaml via the global SourceLoader.
+    """
+    return get_loader().get_metadata_config(category, name)
 
 def extract_version_from_string(s: str) -> Optional[str]:
     """Extract version from filename or URL string (case-insensitive)."""

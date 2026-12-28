@@ -31,6 +31,23 @@ from install_scripts.load_sources import (
 METAPHLAN_DEFAULT_DB = "mpa_vJan25_CHOCOPhlAnSGB_202503"
 
 
+def resolve_optional_taxid_map(path: str) -> str:
+    """
+    intent: Validate an optional external BLAST taxid map path.
+    constraints: returns path only when it is non-empty and points to an existing file; returns empty string otherwise.
+    side-effects: logs a warning when a non-empty path is missing.
+    """
+    if not path:
+        return ""
+    if os.path.isfile(path):
+        return path
+    logging.warning(
+        "Optional BLAST taxid map not found at %s; continuing without -taxid_map",
+        path,
+    )
+    return ""
+
+
 class LayoutWithReport(TelevirLayout):
     """
     Layout with report.
@@ -458,11 +475,13 @@ class main_setup:
         else:
             logging.error("Failed to download taxdump")
 
-    def dl_metadata_prot(self):
+    def dl_metadata_prot(self, databases=None):
         """
-        generate metadata files for prot databases.
+        intent: Run protein accession metadata generation, optionally restricted to selected database keys.
+        constraints: databases may be None (all configured databases) or an iterable of protein database keys.
+        side-effects: delegates FASTA reads, SQLite metadata updates, and TSV export to setup_dl.prot_metadata.
         """
-        self.wdir.prot_metadata()
+        self.wdir.prot_metadata(databases=databases)
 
     def dl_metadata_nuc(self):
         """
@@ -1049,7 +1068,9 @@ class main_setup:
                         reference=fpath,
                         dbname=f"refseq_{self.organism}_prot",
                         nuc=False,
-                        taxid_map=sofprep.metadir + "acc2taxid.prot.map",
+                        taxid_map=resolve_optional_taxid_map(
+                            os.path.join(sofprep.metadir, "acc2taxid.prot.map")
+                        ),
                         args="-parse_seqids",
                         title=f"refseq {self.organism} prot",
                     )
@@ -1148,7 +1169,9 @@ class main_setup:
                         reference=fpath,
                         dbname=fname,
                         nuc=True,
-                        taxid_map=sofprep.metadir + "acc2taxid.nuc.map",
+                        taxid_map=resolve_optional_taxid_map(
+                            os.path.join(sofprep.metadir, "acc2taxid.nuc.map")
+                        ),
                         args="-parse_seqids",
                         title=f"refseq {self.organism} genome",
                     )
@@ -1208,7 +1231,7 @@ class main_setup:
             logging.info("Downloading databases and software")
             # repdl = self.setup_dir(self.INSTALL_PARAMS)
             self.prep_dl()
-            self.dl_metadata_prot()
+            self.wdir.write_protein_source_manifest()
 
             if self.soft:
 
@@ -1234,6 +1257,8 @@ class main_setup:
 
             if self.soft:
                 self.utilities.dump_software(self.wdir.home)
+
+            self.dl_metadata_prot()
 
             #if self.wdir.update:
             #    self._reregister_on_update()

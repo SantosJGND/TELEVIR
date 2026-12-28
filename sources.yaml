@@ -72,6 +72,10 @@ databases:
       install: false
       install_types: ["prot"]
       db_key: "prot"
+      metadata:
+        enabled: true
+        parser: "uniref"
+        taxid_source: "header"
 
     uniref100:
       url: "https://ftp.uniprot.org/pub/databases/uniprot/uniref/uniref100/uniref100.fasta.gz"
@@ -80,6 +84,10 @@ databases:
       install: false
       install_types: ["prot"]
       db_key: "prot"
+      metadata:
+        enabled: true
+        parser: "uniref"
+        taxid_source: "header"
 
     swissprot:
       url: "https://ftp.ncbi.nlm.nih.gov/blast/db/FASTA/swissprot.gz"
@@ -88,6 +96,10 @@ databases:
       install: false
       install_types: ["prot"]
       db_key: "prot"
+      metadata:
+        enabled: true
+        parser: "swissprot"
+        taxid_source: "accession2taxid"
 
     rvdb:
       url: "https://rvdb-prot.pasteur.fr/files/U-RVDBv{version}-prot.fasta.xz"
@@ -97,6 +109,10 @@ databases:
       install: false
       install_types: ["prot"]
       db_key: "prot"
+      metadata:
+        enabled: true
+        parser: "rvdb"
+        taxid_source: "accession2taxid"
 
   # ---------------------------------------------------------------------------
   # Nucleotide Databases
@@ -306,6 +322,10 @@ databases:
       download_method: "refseq"
       refseq_organism: "viral"
       refseq_type: "protein"
+      metadata:
+        enabled: true
+        parser: "refseq"
+        taxid_source: "taxdump"
 
     viral_genome:
       url: "https://ftp.ncbi.nlm.nih.gov/refseq/release/viral/"
@@ -328,6 +348,10 @@ databases:
       download_method: "refseq"
       refseq_organism: "bacterial"
       refseq_type: "protein"
+      metadata:
+        enabled: true
+        parser: "refseq"
+        taxid_source: "taxdump"
 
     bacterial_genome:
       url: "https://ftp.ncbi.nlm.nih.gov/refseq/release/bacteria/"

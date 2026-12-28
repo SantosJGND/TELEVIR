@@ -49,6 +49,28 @@ TABLE_SQL = {
     """,
 }
 
+STAGE_TABLE_SQL = {
+    "protein": """
+        CREATE TABLE IF NOT EXISTS protein_accessions_stage (
+            dbs TEXT,
+            acc TEXT,
+            description TEXT,
+            acc_in_file TEXT,
+            taxid INTEGER,
+            file TEXT
+        )
+    """,
+    "nuc": """
+        CREATE TABLE IF NOT EXISTS nucleotide_accessions_stage (
+            dbs TEXT,
+            acc TEXT,
+            acc_in_file TEXT,
+            taxid INTEGER,
+            file TEXT
+        )
+    """,
+}
+
 INDEX_SQL = {
     "protein": (
         "CREATE INDEX IF NOT EXISTS idx_protein_acc ON protein_accessions(acc)",
@@ -104,13 +126,7 @@ class AccessionStore:
             "protein": os.path.join(metadir, PROTEIN_DB),
             "nuc": os.path.join(metadir, NUCLEOTIDE_DB),
         }
-        self.stage_sql = {
-            seq_type: sql.replace(
-                f"CREATE TABLE IF NOT EXISTS {TABLES[seq_type]}",
-                f"CREATE TABLE IF NOT EXISTS {STAGE_TABLES[seq_type]}",
-            )
-            for seq_type, sql in TABLE_SQL.items()
-        }
+        self.stage_sql = STAGE_TABLE_SQL
 
     def path(self, seq_type):
         return self.db_paths[seq_type]
@@ -131,11 +147,27 @@ class AccessionStore:
         conn.execute("PRAGMA synchronous=NORMAL")
         return conn
 
+    def _ensure_stage_table(self, conn, seq_type):
+        """
+        intent: Ensure the append-only staging table exists with the current schema.
+        constraints: legacy staging tables with a primary key are dropped and recreated; staged rows for legacy schema are discarded.
+        side-effects: may drop and create the staging table in the provided connection.
+        """
+        stage = STAGE_TABLES[seq_type]
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+            (stage,),
+        ).fetchone()
+        if row and "PRIMARY KEY" in (row[0] or "").upper():
+            conn.execute(f"DROP TABLE {stage}")
+        conn.execute(STAGE_TABLE_SQL[seq_type])
+
     def ensure_schema(self):
         os.makedirs(self.metadir, exist_ok=True)
         for seq_type in TABLES:
             with closing(self.connect(seq_type)) as conn:
                 conn.execute(TABLE_SQL[seq_type])
+                self._ensure_stage_table(conn, seq_type)
                 for statement in INDEX_SQL[seq_type]:
                     conn.execute(statement)
                 conn.execute(METADATA_SQL)
@@ -241,6 +273,64 @@ class AccessionStore:
             return True
         return row[0] != "complete" or row[1] != fingerprint
 
+    def needs_parse(self, seq_type, db_key, files, version=None, force=False):
+        """
+        intent: Report whether a database needs a fresh FASTA parse/staging pass.
+        constraints: returns False when state is parsed or complete and the source fingerprint matches; force always returns True.
+        side-effects: reads the accession metadata database.
+        """
+        if force:
+            return True
+        fingerprint = self.fingerprint(files, version)
+        if not os.path.exists(self.path(seq_type)):
+            return True
+        with closing(self.connect(seq_type)) as conn:
+            row = conn.execute(
+                "SELECT state, fingerprint FROM accession_metadata WHERE db_key = ?",
+                (db_key,),
+            ).fetchone()
+        if row is None:
+            return True
+        return row[0] not in ("parsed", "complete") or row[1] != fingerprint
+
+    def metadata_state(self, seq_type, db_key):
+        """
+        intent: Return the persisted metadata state for a database key.
+        constraints: returns None when the database or metadata row does not exist.
+        side-effects: reads the accession metadata database.
+        """
+        if not os.path.exists(self.path(seq_type)):
+            return None
+        with closing(self.connect(seq_type)) as conn:
+            row = conn.execute(
+                "SELECT state FROM accession_metadata WHERE db_key = ?",
+                (db_key,),
+            ).fetchone()
+        return row[0] if row else None
+
+    def mark_parsed(self, seq_type, db_key):
+        """
+        intent: Mark a database as parsed after its staging rows are committed.
+        constraints: assumes begin_db has created the metadata row and staging continues to hold rows for db_key.
+        side-effects: updates accession_metadata state and counts for db_key.
+        """
+        stage = STAGE_TABLES[seq_type]
+        with closing(self.connect(seq_type)) as conn:
+            counts = conn.execute(
+                f"SELECT COUNT(*), SUM(CASE WHEN taxid IS NOT NULL THEN 1 ELSE 0 END) "
+                f"FROM {stage} WHERE dbs = ?",
+                (db_key,),
+            ).fetchone()
+            conn.execute(
+                """
+                UPDATE accession_metadata
+                SET state = 'parsed', row_count = ?, taxid_count = ?, updated_at = ?
+                WHERE db_key = ?
+                """,
+                (counts[0] or 0, counts[1] or 0, _now(), db_key),
+            )
+            conn.commit()
+
     def begin_db(self, seq_type, db_key, files, version=None, source_url=None):
         self.ensure_schema()
         fingerprint = self.fingerprint(files, version)
@@ -289,7 +379,7 @@ class AccessionStore:
         try:
             for start in range(0, len(records), self.batch_size):
                 conn.executemany(
-                    f"INSERT OR IGNORE INTO {stage} ({columns}) VALUES ({placeholders})",
+                    f"INSERT INTO {stage} ({columns}) VALUES ({placeholders})",
                     records[start:start + self.batch_size],
                 )
                 if owns_conn:
@@ -330,20 +420,27 @@ class AccessionStore:
             conn.commit()
 
     def complete_db(self, seq_type, db_key):
+        """
+        intent: Move staged rows for a database into the final accession table and mark metadata complete.
+        constraints: duplicates staged accessions are ignored during final insertion; final table schema and indexes remain authoritative.
+        side-effects: replaces final rows for db_key, removes its staging rows, and updates accession_metadata state/counts.
+        """
         table = TABLES[seq_type]
         stage = STAGE_TABLES[seq_type]
         columns = ", ".join(COLUMNS[seq_type])
         with closing(self.connect(seq_type)) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            counts = conn.execute(
-                f"SELECT COUNT(*), SUM(CASE WHEN taxid IS NOT NULL THEN 1 ELSE 0 END) FROM {stage} WHERE dbs = ?",
-                (db_key,),
-            ).fetchone()
             conn.execute(f"DELETE FROM {table} WHERE dbs = ?", (db_key,))
             conn.execute(
-                f"INSERT INTO {table} ({columns}) SELECT {columns} FROM {stage} WHERE dbs = ?",
+                f"INSERT OR IGNORE INTO {table} ({columns}) "
+                f"SELECT {columns} FROM {stage} WHERE dbs = ? ORDER BY rowid",
                 (db_key,),
             )
+            counts = conn.execute(
+                f"SELECT COUNT(*), SUM(CASE WHEN taxid IS NOT NULL THEN 1 ELSE 0 END) "
+                f"FROM {table} WHERE dbs = ?",
+                (db_key,),
+            ).fetchone()
             conn.execute(f"DELETE FROM {stage} WHERE dbs = ?", (db_key,))
             conn.execute(
                 """
