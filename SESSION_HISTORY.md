@@ -244,3 +244,18 @@ possible parsing bug: protein taxid worker 10 raised: Too many columns specified
 - Files: `install_scripts/modules/db_install.py`, `tests/test_prot_metadata.py`, `SESSION_HISTORY.md`
 - Verification: `python3 -m py_compile install_scripts/modules/db_install.py tests/test_prot_metadata.py` — passed; `/usr/bin/python3 -m pytest -q tests/test_prot_metadata.py tests/test_accession_store.py` — 31 passed.
 - Status: completed
+
+## 2026-12-29T19:57:47Z — Fix EsViritu conda env pin and harden conda environment checks
+
+**Prompt**
+
+````text
+exact lines during install ... Target prefix: /opt/televir/environments/esviritu/esviritu_env ... PackagesNotFoundInChannelsError ... esviritu=1.3.7 ... 1. pin; 2. include hardening
+````
+
+**Implementation**
+
+- Summary: pinned `esviritu.yml` to available bioconda version `1.3.6`; hardened `env_install.conda_install()` to use `os.path.join`, require `conda-meta/history` as the installed marker, skip/log complete existing envs, recreate incomplete env dirs with `--force`, and run `conda env create` with `check=True` and explicit error logging.
+- Files: `install_scripts/yaml/esviritu.yml`, `install_scripts/modules/env_install.py`, `SESSION_HISTORY.md`
+- Verification: `python3 -m py_compile install_scripts/modules/env_install.py` — passed; `git diff --check` — passed; `/usr/bin/python3 -m pytest -q` — 200 passed.
+- Status: completed

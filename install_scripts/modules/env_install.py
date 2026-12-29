@@ -20,15 +20,27 @@ class env_install:
         os.makedirs(self.envsdir, exist_ok=True)
 
     def conda_install(self, force_install=False):
+        import logging
+
         for ndir, yml in self.envs.items():
-            ymlf = self.ymld + yml
-            cdir = self.envsdir + ndir
+            ymlf = os.path.join(self.ymld, yml)
+            cdir = os.path.join(self.envsdir, ndir)
 
             if "yml" not in ymlf:
                 continue
 
+            env_exists = os.path.isdir(cdir)
+            env_complete = os.path.isfile(os.path.join(cdir, "conda-meta", "history"))
             force = False
-            if os.path.isdir(cdir):
+            if env_complete:
+                if not force_install:
+                    logging.info(f"Skipping existing environment {cdir}")
+                    continue
+                force = True
+            elif env_exists:
+                logging.warning(
+                    f"Existing environment directory {cdir} is incomplete; recreating"
+                )
                 force = True
 
             command = [
@@ -45,12 +57,12 @@ class env_install:
             if force:
                 command.append("--force")
 
-            if force and not force_install:
-                continue
-
             print("installing environment %s" % cdir)
 
-            subprocess.run(command)
+            try:
+                subprocess.run(command, check=True)
+            except (subprocess.CalledProcessError, OSError) as exc:
+                logging.error(f"Failed to install environment {cdir}: {exc}")
 
     def fve_install(self, force_install=False):
         """
