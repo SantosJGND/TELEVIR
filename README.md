@@ -23,7 +23,7 @@ For the main TELE-Vir analysis pipeline, see the INSaFLU project.
 | -------------------- | ----------------------------------------------------------------------------------- |
 | Quality Control      | FastQC, Trimmomatic, RabbitQC                                                       |
 | Host Depletion       | BWA, Minimap2, Bowtie2                                                              |
-| Classification       | Centrifuge, Kraken2, KrakenUniq, Kaiju, FastViromeExplorer, CLARK, deSAMBA, Voyager |
+| Classification       | Centrifuge, Kraken2, KrakenUniq, Kaiju, FastViromeExplorer, CLARK, deSAMBA, Voyager, EsViritu |
 | Remapping            | Bowtie2, Minimap2                                                                   |
 | RNA Quantification   | Kallisto                                                                            |
 | Microbiome Profiling | MetaPhlAn                                                                           |
@@ -42,6 +42,7 @@ For the main TELE-Vir analysis pipeline, see the INSaFLU project.
 | MetaPhlAn       | CHOCOPhlAn SGB (default, vJan25)                                                                                                              |
 | Kaiju           | viruses_2024, fungi_2024, refseq_2024                                                                                                         |
 | Voyager         | viral, bacteria                                                                                                                               |
+| EsViritu        | curated virus reference database (v3.2.4)                                                                                                    |
 | Taxonomy        | NCBI taxdump, accession2taxid                                                                                                                 |
 
 ---
@@ -402,6 +403,7 @@ installation:
   software:
     metaphlan: false
     diamond: true
+    esviritu: true
   check_index_files: true
 ```
 
@@ -442,6 +444,14 @@ databases:
 
 Simply add an entry to the appropriate category in `sources.yaml`. The installation
 code automatically discovers and processes all enabled databases - no code changes needed.
+
+### EsViritu Configuration
+
+EsViritu is installed through the standard installation switches:
+
+- `installation.software.esviritu` controls creation of the `esviritu/esviritu_env` conda environment from `install_scripts/yaml/esviritu.yml` (pinned Bioconda `esviritu=1.3.7`).
+- `databases.esviritu.default` points to the EsViritu database tarball, including its version, extracted directory, and expected MD5 checksum.
+- After a successful install, `ESVIRITU_DB` is set in the conda environment to the extracted database path, and the software and database are registered in `utility_local.db` (`esviritu` software, `default` database with `db_type="nuc"`).
 
 ## Building with Custom Request Sequences
 

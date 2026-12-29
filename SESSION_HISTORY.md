@@ -151,3 +151,51 @@ problems: 1. protein metadata still very slow and gets killed: 22-Dec-26 17:16:5
 - Files: `sources.yaml`, `install_scripts/load_sources.py`, `install_scripts/modules/accession_store.py`, `install_scripts/modules/db_install.py`, `install_scripts/main_install.py`, `main.py`, `entrypoint.sh`, `tests/test_prot_metadata.py`, `tests/test_accession_store.py`, `tests/test_load_sources.py`, `SESSION_HISTORY.md`
 - Verification: `/usr/bin/python3 -m pytest` — 190 passed; `py_compile`, `bash -n entrypoint.sh`, YAML load check passed
 - Status: completed
+
+## 2026-12-28T13:23:43Z — Integrate EsViritu installation and registration
+
+**Prompt**
+
+````text
+plan: integrate Esviritu installation and registration into TELEVIR suite.
+````
+
+**Implementation**
+
+- Summary: integrated EsViritu with approved decisions (Bioconda `esviritu=1.3.7`, automatic `ESVIRITU_DB` in conda env, database `db_type="nuc"`, filter sequences deferred); added sources.yaml database/software entries, pinned env yml, env/config mappings, resumable download/MD5/extraction installer, software/database registration, README docs, and tests.
+- Files: `sources.yaml`, `install_scripts/yaml/esviritu.yml`, `install_scripts/install_source.py`, `install_scripts/install_config.py`, `install_scripts/modules/db_install.py`, `install_scripts/main_install.py`, `README.md`, `tests/test_esviritu.py`, `SESSION_HISTORY.md`
+- Verification: `/usr/bin/python3 -m pytest` — 198 passed; `py_compile`, `sources_cli.py validate`, and env yml YAML load passed
+- Status: completed
+- Follow-ups: optional `ESVIRITU_FILTER` / host-spike-in filter database installation deferred as agreed
+
+## 2026-12-28T23:04:03Z — Fix database locked during legacy staging schema setup
+
+**Prompt**
+
+````text
+error installing databases: Traceback (most recent call last):
+  File "/opt/televir-repo/main.py", line 242, in <module>
+    main()
+  File "/opt/televir-repo/main.py", line 227, in main
+    metagen_prep.setup_soft()
+  File "/opt/televir-repo/install_scripts/main_install.py", line 1253, in setup_soft
+    self.dl_metadata_nuc()
+  File "/opt/televir-repo/install_scripts/main_install.py", line 489, in dl_metadata_nuc
+    self.wdir.nuc_metadata()
+  File "/opt/televir-repo/install_scripts/modules/db_install.py", line 901, in nuc_metadata
+    self.accessions.register_legacy(versions=self.db_versions)
+  File "/opt/televir-repo/install_scripts/modules/accession_store.py", line 196, in register_legacy
+    self.ensure_schema()
+  File "/opt/televir-repo/install_scripts/modules/accession_store.py", line 170, in ensure_schema
+    self._ensure_stage_table(conn, seq_type)
+  File "/opt/televir-repo/install_scripts/modules/accession_store.py", line 162, in _ensure_stage_table
+    conn.execute(f"DROP TABLE {stage}")
+sqlite3.OperationalError: database is locked
+````
+
+**Implementation**
+
+- Summary: stopped dropping legacy staging tables during schema setup; retained existing staging schema for upgrades while fresh databases still use append-only staging; staged inserts use `INSERT OR IGNORE` for compatibility; added regression test for legacy staging schema retention.
+- Files: `install_scripts/modules/accession_store.py`, `tests/test_accession_store.py`, `SESSION_HISTORY.md`
+- Verification: `/usr/bin/python3 -m pytest tests/test_accession_store.py tests/test_prot_metadata.py` — 30 passed; `/usr/bin/python3 -m pytest` — 199 passed
+- Status: completed

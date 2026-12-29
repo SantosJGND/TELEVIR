@@ -102,6 +102,7 @@ INSTALL_PARAMS = {
         "entrez_direct": "entrez_direct",
         "create_report": "Pyenv/igv_reports",
         "spades": "assembly/assembly_env",
+        "esviritu": "esviritu/esviritu_env",
     },
     "BINDIR": {"deSAMBA": "classm_lc/deSAMBA"},
     "REQUEST_REFERENCES": {
@@ -129,6 +130,7 @@ ENVS_PARAMS = {
         "classm_lc/venvlc": "venvlc.txt",
         "preprocess/prinseq": "prinseq.yml",
         "entrez_direct": "entrez_direct.yml",
+        "esviritu/esviritu_env": "esviritu.yml",
     },
     "GIT": _SOFTWARE_GIT,
     "TAR": _SOFTWARE_TAR,

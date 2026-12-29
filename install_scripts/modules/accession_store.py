@@ -149,17 +149,10 @@ class AccessionStore:
 
     def _ensure_stage_table(self, conn, seq_type):
         """
-        intent: Ensure the append-only staging table exists with the current schema.
-        constraints: legacy staging tables with a primary key are dropped and recreated; staged rows for legacy schema are discarded.
-        side-effects: may drop and create the staging table in the provided connection.
+        intent: Ensure a staging table exists without destructive schema migration.
+        constraints: existing legacy staging tables are retained as-is; new databases receive append-only staging tables without primary keys.
+        side-effects: creates the staging table when absent.
         """
-        stage = STAGE_TABLES[seq_type]
-        row = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
-            (stage,),
-        ).fetchone()
-        if row and "PRIMARY KEY" in (row[0] or "").upper():
-            conn.execute(f"DROP TABLE {stage}")
         conn.execute(STAGE_TABLE_SQL[seq_type])
 
     def ensure_schema(self):
@@ -379,7 +372,7 @@ class AccessionStore:
         try:
             for start in range(0, len(records), self.batch_size):
                 conn.executemany(
-                    f"INSERT INTO {stage} ({columns}) VALUES ({placeholders})",
+                    f"INSERT OR IGNORE INTO {stage} ({columns}) VALUES ({placeholders})",
                     records[start:start + self.batch_size],
                 )
                 if owns_conn:

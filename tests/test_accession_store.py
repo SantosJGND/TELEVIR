@@ -107,6 +107,35 @@ def test_parsed_state_skips_reparse_until_complete(metadir):
     assert not store.needs_rebuild("protein", "db", [fasta], "v1")
 
 
+def test_legacy_staging_schema_is_not_dropped_during_schema_setup(metadir):
+    os.makedirs(metadir, exist_ok=True)
+    store = AccessionStore(metadir)
+    with sqlite3.connect(store.path("protein")) as conn:
+        conn.execute(
+            """
+            CREATE TABLE protein_accessions_stage (
+                dbs TEXT,
+                acc TEXT,
+                description TEXT,
+                acc_in_file TEXT,
+                taxid INTEGER,
+                file TEXT,
+                PRIMARY KEY (dbs, acc)
+            )
+            """
+        )
+        conn.commit()
+
+    store.ensure_schema()
+
+    with sqlite3.connect(store.path("protein")) as conn:
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='protein_accessions_stage'"
+        ).fetchone()
+    assert row is not None
+    assert "PRIMARY KEY" in row[0].upper()
+
+
 def test_append_only_staging_deduplicates_on_complete(metadir):
     fasta = os.path.join(metadir, "db.fa.gz")
     write_fasta(fasta, ["acc1", "acc2"])

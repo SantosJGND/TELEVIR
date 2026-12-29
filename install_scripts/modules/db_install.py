@@ -2,6 +2,7 @@
 
 import datetime
 import gzip
+import hashlib
 import json
 import logging
 import os
@@ -2667,6 +2668,148 @@ class setup_install(setup_dl):
         except subprocess.CalledProcessError:
             logging.warning(f"failed to download metaphlan db {dbname}")
             return False
+
+    @staticmethod
+    def _file_md5(filepath: str) -> str:
+        """
+        intent: Compute an MD5 checksum for validating downloaded EsViritu archives.
+        constraints: filepath must point to a readable file; read in binary chunks.
+        side-effects: reads filepath from disk.
+        """
+        digest = hashlib.md5()
+        with open(filepath, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def _set_esviritu_db_env(self, db_path: str) -> bool:
+        """
+        intent: Persist the installed EsViritu database path in the conda environment for default CLI lookup.
+        constraints: db_path is the extracted database directory; esviritu environment mapping must exist; failures are logged and reported without raising.
+        side-effects: runs conda env config vars set against the EsViritu environment prefix.
+        """
+        env_subdir = self.envs.get("esviritu", "")
+        if not env_subdir:
+            logging.warning("EsViritu environment mapping not found; skipping ESVIRITU_DB setup")
+            return False
+
+        env_path = os.path.join(self.envs["ROOT"], env_subdir)
+        try:
+            subprocess.run(
+                [
+                    "conda",
+                    "env",
+                    "config",
+                    "vars",
+                    "set",
+                    "-p",
+                    env_path,
+                    f"ESVIRITU_DB={db_path}",
+                ],
+                check=True,
+            )
+            return True
+        except (subprocess.CalledProcessError, OSError) as exc:
+            logging.warning(f"Failed to set ESVIRITU_DB in {env_path}: {exc}")
+            return False
+
+    def install_esviritu(
+        self,
+        dbname="default",
+        id="esviritu",
+        dbdir="esviritu",
+    ):
+        """
+        intent: Install the EsViritu curated virus database and expose its path to the EsViritu environment.
+        constraints: sources.yaml esviritu/default entry must provide url and file; existing database is reused unless update is enabled; archive MD5 must match when configured; required .fna and .all_metadata.tsv files must exist after extraction.
+        side-effects: downloads and extracts under self.dbdir, removes stale/partial files on update or failure, updates self.dbs, and invokes conda env config vars set on success.
+        """
+        entry = get_db_entry("esviritu", dbname)
+        if not entry:
+            logging.error(f"No source entry found for esviritu/{dbname}")
+            return False
+
+        url = entry.get("url", "")
+        filename = entry.get("file", "")
+        version = entry.get("version", "")
+        expected_md5 = entry.get("md5", "")
+        extract_dir_name = entry.get("extract_dir") or (
+            f"v{version}" if version else dbname
+        )
+
+        if not url or not filename:
+            logging.error(f"Incomplete EsViritu source entry for esviritu/{dbname}")
+            return False
+
+        odir = os.path.join(self.dbdir, dbdir)
+        extract_dir = os.path.join(odir, extract_dir_name)
+        required_files = [
+            os.path.join(extract_dir, "virus_pathogen_database.fna"),
+            os.path.join(extract_dir, "virus_pathogen_database.all_metadata.tsv"),
+        ]
+
+        if self.update and os.path.exists(odir):
+            logging.info(f"Removing old EsViritu database in {odir}.")
+            shutil.rmtree(odir)
+
+        if all(os.path.isfile(path) for path in required_files):
+            logging.info(f"EsViritu db {dbname} is installed.")
+            self.dbs.setdefault(id, {})[dbname] = {
+                "dir": odir,
+                "dbname": dbname,
+                "db": extract_dir,
+                "version": version,
+                "source_url": url,
+                "status": "success",
+            }
+            self._set_esviritu_db_env(extract_dir)
+            return True
+
+        if self.test:
+            logging.info(f"EsViritu db {dbname} is not installed.")
+            self.dbs.setdefault(id, {})[dbname] = {
+                "dir": odir,
+                "dbname": dbname,
+                "db": extract_dir,
+                "version": version,
+                "source_url": url,
+                "status": "test",
+            }
+            return False
+
+        os.makedirs(odir, exist_ok=True)
+        archive_path = os.path.join(odir, filename)
+
+        try:
+            subprocess.run(["wget", "--quiet", url, "-O", archive_path], check=True)
+            if expected_md5 and self._file_md5(archive_path) != expected_md5:
+                logging.error(f"MD5 mismatch for EsViritu database: {archive_path}")
+                os.remove(archive_path)
+                return False
+            subprocess.run(["tar", "-xf", archive_path, "-C", odir], check=True)
+            if os.path.exists(archive_path):
+                os.remove(archive_path)
+        except (subprocess.CalledProcessError, OSError) as exc:
+            logging.error(f"Failed to download or extract EsViritu database: {exc}")
+            if os.path.exists(archive_path):
+                os.remove(archive_path)
+            return False
+
+        if not all(os.path.isfile(path) for path in required_files):
+            logging.error(f"EsViritu database files missing in {extract_dir}")
+            shutil.rmtree(extract_dir, ignore_errors=True)
+            return False
+
+        self.dbs.setdefault(id, {})[dbname] = {
+            "dir": odir,
+            "dbname": dbname,
+            "db": extract_dir,
+            "version": version,
+            "source_url": url,
+            "status": "success",
+        }
+        self._set_esviritu_db_env(extract_dir)
+        return True
 
     def clark_install(
         self,

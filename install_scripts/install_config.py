@@ -35,6 +35,7 @@ class TelevirLayout:
         "install_clark": ("clark", "viral"),
         "install_blast": ("blast", "genome"),
         "install_fastviromeexplorer": ("fastviromeexplorer", "viral"),
+        "install_esviritu": ("esviritu", "default"),
     }
 
     @property
@@ -126,6 +127,15 @@ class TelevirLayout:
         side-effects: reads cached sources.yaml via load_sources.
         """
         return get_software_install("blast")
+
+    @property
+    def install_esviritu(self) -> bool:
+        """
+        intent: Expose the EsViritu software install switch.
+        constraints: value is read from installation.software.esviritu.
+        side-effects: reads cached sources.yaml via load_sources.
+        """
+        return get_software_install("esviritu")
 
     @property
     def check_index_files(self) -> bool:

@@ -708,6 +708,49 @@ class main_setup:
                 )
             )
 
+        ############################ esviritu ###############################
+
+        if self.layout.install_esviritu:
+            success_install = sofprep.install_esviritu()
+            if success_install:
+                self.installed_software.append(
+                    self.software_install_string("esviritu")
+                )
+
+            sw_name, sw_tag = self.layout.SOFTWARE_NAMES.get(
+                "install_esviritu", ("esviritu", "default")
+            )
+            esv_entry = sofprep.get_dbs_entry("esviritu", sw_tag)
+            esv_db_entry = get_db_entry("esviritu", sw_tag)
+            esv_version = esv_entry.get("version") or (
+                esv_db_entry.get("version") if esv_db_entry else ""
+            )
+            self.utilities.add_software(
+                self.utilities.software_item(
+                    sw_name,
+                    esv_entry.get("db", ""),
+                    sw_tag,
+                    success_install,
+                    sofprep.envs["ROOT"] + sofprep.envs["esviritu"],
+                    tag=sw_tag,
+                    db_version=esv_version,
+                    binary_name="EsViritu",
+                )
+            )
+
+            self.utilities.add_database(
+                self.utilities.database_item(
+                    name=sw_tag,
+                    path=esv_entry.get("db", ""),
+                    installed=success_install,
+                    software=sw_name,
+                    db_type="nuc",
+                    version=esv_version,
+                    source_url=esv_entry.get("source_url", ""),
+                    description=esv_db_entry.get("description") if esv_db_entry else None,
+                )
+            )
+
         ########################## kraken2 (download) ###############################
 
         for db_name, entry in list_enabled_databases('kraken2'):

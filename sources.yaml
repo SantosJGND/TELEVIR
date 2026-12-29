@@ -24,6 +24,7 @@ installation:
     fastviromeexplorer: true
     clark: false
     blast: true
+    esviritu: true
 
   check_index_files: true
 
@@ -376,6 +377,19 @@ databases:
       ftp: "ftp://ftp.ncbi.nlm.nih.gov/pub/taxonomy/voyager/bacterial/"
       file: "bacteria.tar.gz"
 
+  # ---------------------------------------------------------------------------
+  # EsViritu Databases
+  # ---------------------------------------------------------------------------
+  esviritu:
+    default:
+      url: "https://zenodo.org/records/17716199/files/esviritu_db_v3.2.4.tar.gz"
+      description: "EsViritu curated virus reference database"
+      file: "esviritu_db_v3.2.4.tar.gz"
+      version: "3.2.4"
+      extract_dir: "v3.2.4"
+      md5: "24d85c1ec3cbffff12e921d2f39c91b2"
+      install: true
+
 # =============================================================================
 # SOFTWARE
 # =============================================================================
@@ -496,6 +510,11 @@ software:
       description: "MetaPhlAn taxonomic profiler"
       binary: "metaphlan"
       yaml: "metaphlan.yml"
+
+    esviritu:
+      description: "EsViritu viral read mapping and profiling pipeline"
+      binary: "EsViritu"
+      yaml: "esviritu.yml"
 
 # =============================================================================
 # HOST GENOMES
