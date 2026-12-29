@@ -899,19 +899,28 @@ class setup_dl:
         subprocess.run([BGZIP_BIN, self.seqdir + outf])
 
     def nuc_metadata(self, outfile="acc2taxid.tsv"):
-        self.accessions.register_legacy(versions=self.db_versions)
-        pending = []
-        for dbs, fl_list in self.fastas["nuc"].items():
-            files = fl_list if isinstance(fl_list, list) else [fl_list]
-            files = [fl for fl in files if os.path.isfile(fl)]
-            if not files:
-                continue
-            if self.test:
-                logging.info(f"Test mode: would process {dbs} from nuc fasta files")
-                continue
-            version = self.db_versions.get(dbs, {}).get("version")
-            if self.accessions.needs_rebuild("nuc", dbs, files, version, force=self.update):
-                pending.append((dbs, files, version))
+        def collect_pending(log_test=False):
+            pending_local = []
+            for dbs, fl_list in self.fastas["nuc"].items():
+                files = fl_list if isinstance(fl_list, list) else [fl_list]
+                files = [fl for fl in files if os.path.isfile(fl)]
+                if not files:
+                    continue
+                if self.test:
+                    if log_test:
+                        logging.info(f"Test mode: would process {dbs} from nuc fasta files")
+                    continue
+                version = self.db_versions.get(dbs, {}).get("version")
+                if self.accessions.needs_rebuild("nuc", dbs, files, version, force=self.update):
+                    pending_local.append((dbs, files, version))
+            return pending_local
+
+        pending = collect_pending(log_test=True)
+        build_needed = bool(pending) or self.accessions.build_exists("nuc")
+        if build_needed:
+            self.accessions.start_build("nuc")
+            self.accessions.register_legacy(versions=self.db_versions)
+            pending = collect_pending()
         rebuilt = bool(pending)
         for dbs, files, version in pending:
             logging.info(f"Building nucleotide accession index for {dbs}")
@@ -935,7 +944,16 @@ class setup_dl:
             self.populate_nucleotide_taxids([dbs for dbs, _, _ in pending])
             for dbs, _, _ in pending:
                 self.accessions.complete_db("nuc", dbs)
-        self.accessions.export_tsv("nuc", self.metadir + outfile, force=self.update or rebuilt)
+        published = False
+        if build_needed:
+            try:
+                published = self.accessions.publish_build("nuc")
+            except Exception as exc:
+                logging.error(f"Failed publishing nucleotide metadata database: {exc}")
+        if published or not build_needed:
+            self.accessions.export_tsv(
+                "nuc", self.metadir + outfile, force=self.update or rebuilt or published
+            )
 
     def _is_refseq_protein_db(self, db_key: str) -> bool:
         """
@@ -1234,30 +1252,50 @@ class setup_dl:
         side-effects: reads FASTA files, updates protein accession SQLite tables, writes protein_acc2taxid.tsv, sets self.meta entries, and logs phase timings.
         """
         total_start = time.perf_counter()
-        self.accessions.register_legacy(versions=self.db_versions)
         selected_filter = set(databases) if databases else None
         selected_dbs = []
-        pending_parse = []
-        for dbs, fl in self.fastas["prot"].items():
-            if selected_filter is not None and dbs not in selected_filter:
-                continue
-            config = self._get_protein_metadata_config(dbs)
-            if not config.get("enabled", True):
-                logging.info(f"Skipping protein metadata for {dbs}: disabled")
-                continue
-            files = fl if isinstance(fl, list) else [fl]
-            files = [fpath for fpath in files if os.path.isfile(fpath)]
-            if not files:
-                continue
-            selected_dbs.append((dbs, files))
-            if self.test:
-                logging.info(f"Test mode: would process {dbs} from protein fasta files")
-                continue
-            version = self.db_versions.get(dbs, {}).get("version")
-            if self.accessions.needs_parse(
-                "protein", dbs, files, version, force=self.update
-            ):
-                pending_parse.append((dbs, files, version))
+
+        def collect_pending_parse(log_test=False):
+            pending_local = []
+            for dbs, fl in self.fastas["prot"].items():
+                if selected_filter is not None and dbs not in selected_filter:
+                    continue
+                config = self._get_protein_metadata_config(dbs)
+                if not config.get("enabled", True):
+                    if log_test:
+                        logging.info(f"Skipping protein metadata for {dbs}: disabled")
+                    continue
+                files = fl if isinstance(fl, list) else [fl]
+                files = [fpath for fpath in files if os.path.isfile(fpath)]
+                if not files:
+                    continue
+                if log_test:
+                    selected_dbs.append((dbs, files))
+                if self.test:
+                    if log_test:
+                        logging.info(f"Test mode: would process {dbs} from protein fasta files")
+                    continue
+                version = self.db_versions.get(dbs, {}).get("version")
+                if self.accessions.needs_parse(
+                    "protein", dbs, files, version, force=self.update
+                ):
+                    pending_local.append((dbs, files, version))
+            return pending_local
+
+        pending_parse = collect_pending_parse(log_test=True)
+        parsed_state_pending = any(
+            self.accessions.metadata_state("protein", dbs) == "parsed"
+            for dbs, _files in selected_dbs
+        )
+        build_needed = (
+            bool(pending_parse)
+            or parsed_state_pending
+            or self.accessions.build_exists("protein")
+        )
+        if build_needed:
+            self.accessions.start_build("protein")
+            self.accessions.register_legacy(versions=self.db_versions)
+            pending_parse = collect_pending_parse()
         rebuilt = bool(pending_parse)
         logging.info(
             "Protein metadata setup took %.2fs; %d database(s) pending parse",
@@ -1350,12 +1388,26 @@ class setup_dl:
             logging.error(f"Protein metadata failed for {dbs}; database remains eligible for retry")
         completion_elapsed = time.perf_counter() - completion_start
         logging.info("Completing protein metadata took %.2fs", completion_elapsed)
+        published = False
+        if build_needed and (completed_any or not failed_dbs):
+            try:
+                published = self.accessions.publish_build("protein")
+            except Exception as exc:
+                logging.error(f"Failed publishing protein metadata database: {exc}")
+        elif build_needed:
+            logging.info(
+                "Protein metadata build kept in %s for resume; live database unchanged",
+                self.accessions.build_dir,
+            )
         export_start = time.perf_counter()
         outfile = os.path.join(self.metadir, "protein_acc2taxid.tsv")
-        self.accessions.export_tsv("protein", outfile, force=self.update or rebuilt)
-        if os.path.isfile(outfile):
-            for dbs in self.fastas["prot"].keys():
-                self.meta[dbs] = outfile
+        if published or not build_needed:
+            self.accessions.export_tsv(
+                "protein", outfile, force=self.update or rebuilt or published
+            )
+            if os.path.isfile(outfile):
+                for dbs in self.fastas["prot"].keys():
+                    self.meta[dbs] = outfile
         export_elapsed = time.perf_counter() - export_start
         logging.info("Exporting protein metadata took %.2fs", export_elapsed)
         logging.info(
@@ -1404,6 +1456,7 @@ class setup_dl:
                         "key_map": key_map,
                         "key_set": key_set,
                         "errors": worker_errors,
+                        "apply_taxids": False,
                     },
                 )
                 for dci in range(1, 11)
@@ -1416,6 +1469,23 @@ class setup_dl:
                 logging.error(f"protein taxid worker failed for {filename}: {err}")
             if worker_errors:
                 failed.update(accession_dbs)
+            for dci in range(1, 11):
+                match_db = os.path.join(self.metadir, f"matches_{dci}.db")
+                if not os.path.exists(match_db):
+                    continue
+                try:
+                    for dbs in accession_dbs:
+                        matches = self.accessions.read_scratch_matches(match_db, dbs)
+                        self.accessions.update_taxids(
+                            "protein",
+                            [(dbs, acc, taxid) for acc, taxid in matches],
+                        )
+                    self.accessions.remove_scratch(match_db)
+                except Exception as exc:
+                    logging.error(
+                        f"Failed applying protein taxids from {match_db}: {exc}"
+                    )
+                    failed.update(accession_dbs)
             logging.info("Protein taxids populated")
         return failed
 
@@ -1579,13 +1649,15 @@ class setup_dl:
         key_set=None,
         chunksize=int(5e5),
         errors=None,
+        apply_taxids=True,
     ):
         """
         intent: Match staged protein accessions for given databases against one NCBI accession2taxid shard and update taxids.
-        constraints: dci selects prot.accession2taxid.FULL.{dci}.gz; missing or unreadable shards are recorded in errors; lookup is built once and shared across workers when provided.
-        side-effects: reads compressed accession2taxid data, creates and removes a scratch SQLite DB, updates staged taxids, and appends worker errors.
+        constraints: dci selects prot.accession2taxid.FULL.{dci}.gz; missing or unreadable shards are recorded in errors; lookup is built once and shared across workers when provided; with apply_taxids=False matches stay in the scratch DB for single-threaded application by the caller.
+        side-effects: reads compressed accession2taxid data, creates and removes a scratch SQLite DB, updates staged taxids when apply_taxids is True, and appends worker errors.
         """
         match_db = os.path.join(self.metadir, f"matches_{dci}.db")
+        ok = False
         try:
             doc = os.path.join(acc2tax_dir, f"prot.accession2taxid.FULL.{dci}.gz")
             if not os.path.isfile(doc):
@@ -1638,17 +1710,20 @@ class setup_dl:
                     match_conn.commit()
                 finally:
                     match_conn.close()
-            for dbs in dbs_list:
-                matches = self.accessions.read_scratch_matches(match_db, dbs)
-                self.accessions.update_taxids(
-                    "protein", [(dbs, acc, taxid) for acc, taxid in matches]
-                )
+            if apply_taxids:
+                for dbs in dbs_list:
+                    matches = self.accessions.read_scratch_matches(match_db, dbs)
+                    self.accessions.update_taxids(
+                        "protein", [(dbs, acc, taxid) for acc, taxid in matches]
+                    )
+            ok = True
         except Exception as exc:
             logging.error(f"protein taxid worker {dci} raised: {exc}")
             if errors is not None:
                 errors.append((f"prot.accession2taxid.FULL.{dci}.gz", str(exc)))
         finally:
-            self.accessions.remove_scratch(match_db)
+            if apply_taxids or not ok:
+                self.accessions.remove_scratch(match_db)
 
     def get_prot(self):
         """
@@ -1853,7 +1928,7 @@ class setup_dl:
             Thread(
                 target=self._parse_nucleotide_taxids_thread,
                 args=(filename, acc2tax_dir, dbs_list),
-                kwargs={"errors": worker_errors},
+                kwargs={"errors": worker_errors, "apply_taxids": False},
             )
             for filename in files
         ]
@@ -1863,64 +1938,92 @@ class setup_dl:
             th.join()
         for filename, err in worker_errors:
             logging.error(f"nucleotide taxid worker failed for {filename}: {err}")
+        for filename in files:
+            match_db = os.path.join(
+                self.metadir,
+                f"nuc_matches_{filename.replace('.gz', '').replace('.', '_')}.db",
+            )
+            if not os.path.exists(match_db):
+                continue
+            try:
+                for dbs in dbs_list:
+                    matches = self.accessions.read_scratch_matches(match_db, dbs)
+                    self.accessions.update_taxids(
+                        "nuc", [(dbs, acc, taxid) for acc, taxid in matches]
+                    )
+                self.accessions.remove_scratch(match_db)
+            except Exception as exc:
+                logging.error(
+                    f"Failed applying nucleotide taxids from {match_db}: {exc}"
+                )
 
-    def _parse_nucleotide_taxids_thread(self, filename, acc2tax_dir, dbs_list, chunksize=int(2e6), errors=None):
+    def _parse_nucleotide_taxids_thread(self, filename, acc2tax_dir, dbs_list, chunksize=int(2e6), errors=None, apply_taxids=True):
         match_db = os.path.join(
             self.metadir,
             f"nuc_matches_{filename.replace('.gz', '').replace('.', '_')}.db",
         )
+        match_conn = None
+        ok = False
         try:
             if not self.accessions.scratch_has_matches(match_db):
                 match_conn = self.accessions.create_scratch(match_db)
-                acc_maps = {dbs: {} for dbs in dbs_list}
+                try:
+                    acc_maps = {dbs: {} for dbs in dbs_list}
+                    for dbs in dbs_list:
+                        for acc in self.accessions.stage_accessions("nuc", dbs):
+                            for key in (acc, acc.split(".", 1)[0]):
+                                if key:
+                                    acc_maps[dbs].setdefault(key, []).append(acc)
+                    doc = os.path.join(acc2tax_dir, filename)
+                    if os.path.isfile(doc):
+                        for chunk in pd.read_csv(
+                            doc,
+                            compression="gzip",
+                            sep="\t",
+                            chunksize=chunksize,
+                            names=["accession", "accession_version", "taxid", "gi"],
+                        ):
+                            for dbs in dbs_list:
+                                acc_map = acc_maps[dbs]
+                                keys = list(acc_map)
+                                matches = chunk[
+                                    chunk["accession"].isin(keys)
+                                    | chunk["accession_version"].isin(keys)
+                                ]
+                                if matches.empty:
+                                    continue
+                                rows = []
+                                for _, row in matches.iterrows():
+                                    staged_accs = []
+                                    for key in (row["accession_version"], row["accession"]):
+                                        staged_accs.extend(acc_map.get(key, []))
+                                    for acc in dict.fromkeys(staged_accs):
+                                        rows.append((dbs, acc, row["taxid"]))
+                                if rows:
+                                    match_conn.executemany(
+                                        "INSERT INTO matches VALUES (?, ?, ?)",
+                                        rows,
+                                    )
+                    match_conn.commit()
+                finally:
+                    match_conn.close()
+                    match_conn = None
+            if apply_taxids:
                 for dbs in dbs_list:
-                    for acc in self.accessions.stage_accessions("nuc", dbs):
-                        for key in (acc, acc.split(".", 1)[0]):
-                            if key:
-                                acc_maps[dbs].setdefault(key, []).append(acc)
-                doc = os.path.join(acc2tax_dir, filename)
-                if os.path.isfile(doc):
-                    for chunk in pd.read_csv(
-                        doc,
-                        compression="gzip",
-                        sep="\t",
-                        chunksize=chunksize,
-                        names=["accession", "accession_version", "taxid", "gi"],
-                    ):
-                        for dbs in dbs_list:
-                            acc_map = acc_maps[dbs]
-                            keys = list(acc_map)
-                            matches = chunk[
-                                chunk["accession"].isin(keys)
-                                | chunk["accession_version"].isin(keys)
-                            ]
-                            if matches.empty:
-                                continue
-                            rows = []
-                            for _, row in matches.iterrows():
-                                staged_accs = []
-                                for key in (row["accession_version"], row["accession"]):
-                                    staged_accs.extend(acc_map.get(key, []))
-                                for acc in dict.fromkeys(staged_accs):
-                                    rows.append((dbs, acc, row["taxid"]))
-                            if rows:
-                                match_conn.executemany(
-                                    "INSERT INTO matches VALUES (?, ?, ?)",
-                                    rows,
-                                )
-                match_conn.commit()
-                match_conn.close()
-            for dbs in dbs_list:
-                matches = self.accessions.read_scratch_matches(match_db, dbs)
-                self.accessions.update_taxids(
-                    "nuc", [(dbs, acc, taxid) for acc, taxid in matches]
-                )
-            self.accessions.remove_scratch(match_db)
+                    matches = self.accessions.read_scratch_matches(match_db, dbs)
+                    self.accessions.update_taxids(
+                        "nuc", [(dbs, acc, taxid) for acc, taxid in matches]
+                    )
+            ok = True
         except Exception as e:
             logging.error(f"nucleotide taxid worker {filename} raised: {e}")
             if errors is not None:
                 errors.append((filename, str(e)))
-            self.accessions.remove_scratch(match_db)
+        finally:
+            if match_conn is not None:
+                match_conn.close()
+            if apply_taxids or not ok:
+                self.accessions.remove_scratch(match_db)
 
 
 def untax_get(taxdump, odir, dbname, sdir="taxonomy/"):

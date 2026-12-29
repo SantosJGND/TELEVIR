@@ -214,3 +214,18 @@ kraken2 db installation problem: ribo15sa not identified, downloaded: kraken2 st
 - Files: `install_scripts/modules/db_install.py`, `install_scripts/main_install.py`, `sources.yaml`, `SESSION_HISTORY.md`
 - Verification: `python3 -m py_compile install_scripts/modules/db_install.py install_scripts/main_install.py` — passed; runtime verification deferred to Docker rebuild.
 - Status: completed
+
+## 2026-12-29T15:01:05Z — Build accession metadata in private temp DB and swap atomically
+
+**Prompt**
+
+````text
+still getting locked db error : Traceback ... accession_store.py line 332 in begin_db conn.execute("BEGIN IMMEDIATE") ... yes, it is a shared volume and the application could be using the same directory. could be useful to build a tmp db and swap with the final one at the end.
+````
+
+**Implementation**
+
+- Summary: added private `metadata/.accessions_build/` working databases with live-DB backup, resumable state tracking, checkpoint/journal normalization, atomic `os.replace` publish, and sidecar cleanup; wired `prot_metadata`/`nuc_metadata` to build privately and publish only on completion; hardened SQLite connection setup (explicit transactions, WAL setup with retry, locked-BEGIN retries, schema initialization caching), moved taxid updates out of worker threads into single-threaded apply after join, and fixed scratch-connection cleanup on failures.
+- Files: `install_scripts/modules/accession_store.py`, `install_scripts/modules/db_install.py`, `SESSION_HISTORY.md`
+- Verification: `python3 -m py_compile install_scripts/modules/accession_store.py install_scripts/modules/db_install.py` — passed; `git diff --check` — passed; runtime verification deferred to Docker rebuild.
+- Status: completed
