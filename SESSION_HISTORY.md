@@ -199,3 +199,18 @@ sqlite3.OperationalError: database is locked
 - Files: `install_scripts/modules/accession_store.py`, `tests/test_accession_store.py`, `SESSION_HISTORY.md`
 - Verification: `/usr/bin/python3 -m pytest tests/test_accession_store.py tests/test_prot_metadata.py` — 30 passed; `/usr/bin/python3 -m pytest` — 199 passed
 - Status: completed
+
+## 2026-12-29T13:24:25Z — Fix Kraken2 nested archive layout and index-only fasta handling
+
+**Prompt**
+
+````text
+kraken2 db installation problem: ribo15sa not identified, downloaded: kraken2 standard16 database fasta not found. ... diagnose.
+````
+
+**Implementation**
+
+- Summary: added recursive Kraken2 index-root discovery (`_find_kraken2_index_dir`) so nested archive layouts such as `ribo16s/16S_RDP_k2db/` are detected and registered with their actual index directory; only record a library fasta when the file exists; suppress misleading "database fasta not found" info logs for index-only Kraken2 databases; aligned `sources.yaml` Kraken2 `file` and `version` fields with the `20261022` URL date for `viral`, `standard`, and `standard16`.
+- Files: `install_scripts/modules/db_install.py`, `install_scripts/main_install.py`, `sources.yaml`, `SESSION_HISTORY.md`
+- Verification: `python3 -m py_compile install_scripts/modules/db_install.py install_scripts/main_install.py` — passed; runtime verification deferred to Docker rebuild.
+- Status: completed

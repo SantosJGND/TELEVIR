@@ -770,13 +770,15 @@ class main_setup:
                 fasta_key = f"kraken2-{db_name}"
 
             kr_entry = sofprep.get_dbs_entry("kraken2", kr_key)
-            if os.path.isfile(kr_entry.get("fasta", "")):
+            kr_fasta = kr_entry.get("fasta", "")
+            if kr_fasta and os.path.isfile(kr_fasta):
                 os.system(
-                    f"mv {kr_entry['fasta']} {prepdl.seqdir}{krlib}"
+                    f"mv {kr_fasta} {prepdl.seqdir}{krlib}"
                 )
-            else:
-                if not os.path.isfile(f"{prepdl.seqdir}{krlib}"):
-                    logging.info(f"kraken2 {db_name} database fasta not found.")
+            elif success_install and not os.path.isfile(f"{prepdl.seqdir}{krlib}"):
+                logging.debug(
+                    f"kraken2 {db_name} is index-only; no library fasta to stage."
+                )
 
             if os.path.isfile(f"{prepdl.seqdir}{krlib}"):
                 prepdl.fastas["nuc"][fasta_key] = [f"{prepdl.seqdir}{krlib}"]
@@ -832,13 +834,14 @@ class main_setup:
             else:
                 krlib = f"kraken2-{dbname}-library.fna.gz"
                 pb_fasta = sofprep.get_dbs_entry("kraken2", dbname).get("fasta", "")
-                if os.path.isfile(pb_fasta):
+                if pb_fasta and os.path.isfile(pb_fasta):
                     os.system(
                         f"mv {pb_fasta} {prepdl.seqdir}{krlib}"
                     )
-                else:
-                    if not os.path.isfile(f"{prepdl.seqdir}{krlib}"):
-                        logging.info("kraken2 database fasta not found.")
+                elif not os.path.isfile(f"{prepdl.seqdir}{krlib}"):
+                    logging.debug(
+                        f"kraken2 {dbname} is index-only; no library fasta to stage."
+                    )
 
                 if os.path.isfile(f"{prepdl.seqdir}{krlib}"):
                     prepdl.fastas["nuc"][f"kraken2-{dbname}"] = [f"{prepdl.seqdir}{krlib}"]

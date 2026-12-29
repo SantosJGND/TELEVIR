@@ -2884,6 +2884,33 @@ class setup_install(setup_dl):
             logging.warning(f"failed to download CLARK db {dbname}")
             return False
 
+    @staticmethod
+    def _find_kraken2_index_dir(db_root: str) -> str:
+        """Return the directory containing taxo.k2d under db_root, or '' if none."""
+        if not os.path.isdir(db_root):
+            return ""
+        if os.path.isfile(os.path.join(db_root, "taxo.k2d")):
+            return db_root
+        candidates = []
+        for current, _dirs, files in os.walk(db_root):
+            if "taxo.k2d" in files:
+                candidates.append(current)
+        if not candidates:
+            return ""
+        return sorted(candidates, key=lambda p: (p.count(os.sep), p))[0]
+
+    @staticmethod
+    def _find_kraken2_library_fasta(index_dir: str, dbname: str) -> str:
+        """Return path to a Kraken2 library fasta if present, else ''."""
+        candidates = [
+            os.path.join(index_dir, "library", dbname, "library.fna.gz"),
+            os.path.join(index_dir, "library", "library.fna.gz"),
+        ]
+        for path in candidates:
+            if os.path.isfile(path):
+                return path
+        return ""
+
     def kraken2_download_install(
         self,
         dbname="viral",
@@ -2908,14 +2935,15 @@ class setup_install(setup_dl):
                 logging.info(f"Removing old Kraken2 db {dbname}.")
                 shutil.rmtree(odir + dbname)
 
-        if os.path.isfile(odir + dbname + "/taxo.k2d"):
+        db_root = odir + dbname
+        index_dir = self._find_kraken2_index_dir(db_root)
+        if index_dir:
             logging.info(f"Kraken2 db {dbname} k2d file exists. Kraken2 is installed.")
-
             self.dbs.setdefault(id, {})[dbname] = {
                 "dir": odir,
                 "dbname": dbname,
-                "fasta": odir + dbname + "/library/" + dbname + "/library.fna.gz",
-                "db": odir + dbname,
+                "fasta": self._find_kraken2_library_fasta(index_dir, dbname),
+                "db": index_dir,
                 "version": kraken_version,
                 "source_url": source,
                 "status": "success",
@@ -2927,8 +2955,8 @@ class setup_install(setup_dl):
                 self.dbs.setdefault(id, {})[dbname] = {
                     "dir": odir,
                     "dbname": dbname,
-                    "fasta": odir + dbname + "/library/" + dbname + "/library.fna.gz",
-                    "db": odir + dbname,
+                    "fasta": "",
+                    "db": "",
                     "version": kraken_version,
                     "source_url": source,
                     "status": "test",
@@ -2945,13 +2973,14 @@ class setup_install(setup_dl):
         subprocess.run(["tar", "-xvzf", sdir + source_file, "-C", sdir])
         subprocess.run(["rm", sdir + source_file])
 
-        if os.path.isfile(odir + dbname + "/taxo.k2d"):
+        index_dir = self._find_kraken2_index_dir(db_root)
+        if index_dir:
             logging.info(f"Kraken2 db {dbname} k2d file exists. Kraken2 is installed.")
             self.dbs.setdefault(id, {})[dbname] = {
                 "dir": odir,
                 "dbname": dbname,
-                "fasta": odir + dbname + "/library/" + dbname + "/library.fna.gz",
-                "db": odir + dbname,
+                "fasta": self._find_kraken2_library_fasta(index_dir, dbname),
+                "db": index_dir,
                 "version": kraken_version,
                 "source_url": source,
                 "status": "success",
@@ -2962,8 +2991,8 @@ class setup_install(setup_dl):
             self.dbs.setdefault(id, {})[dbname] = {
                 "dir": odir,
                 "dbname": dbname,
-                "fasta": odir + dbname + "/library/" + dbname + "/library.fna.gz",
-                "db": odir + dbname,
+                "fasta": "",
+                "db": "",
                 "version": kraken_version,
                 "source_url": source,
                 "status": "failed",
