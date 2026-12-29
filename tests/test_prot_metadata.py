@@ -229,6 +229,42 @@ def test_parse_protein_taxids_thread_reports_missing_shard(prep):
     assert "FULL.2" in errors[0][0]
 
 
+def test_parse_protein_taxids_thread_reads_two_column_full_shard(prep):
+    fasta = add_protein_db(prep, "swissprot", ["P12345 protein"])
+    prep.accessions.begin_db(
+        "protein",
+        "swissprot",
+        [fasta],
+        version="v1",
+        source_url="https://example.org",
+    )
+    prep.accessions.insert_batch(
+        "protein",
+        [
+            ("swissprot", "P12345", "", "sp|P12345|NAME", None, fasta),
+            ("swissprot", "P12346", "", "sp|P12346|NAME", None, fasta),
+        ],
+    )
+    acc_dir = os.path.join(prep.metadir, "prot.accession2taxid")
+    os.makedirs(acc_dir, exist_ok=True)
+    doc = os.path.join(acc_dir, "prot.accession2taxid.FULL.1.gz")
+    with gzip.open(doc, "wt") as handle:
+        handle.write("accession.version\ttaxid\n")
+        handle.write("P12345.1\t123\n")
+        handle.write("OTHER.2\tnotanint\n")
+
+    errors = []
+    prep._parse_protein_taxids_thread(
+        1, acc_dir, ["swissprot"], errors=errors
+    )
+    assert errors == []
+    prep.accessions.complete_db("protein", "swissprot")
+
+    rows = {row[1]: row[3] for row in prep.accessions.search(None, "swissprot")}
+    assert rows["P12345"] == 123
+    assert rows["P12346"] is None
+
+
 def test_prot_metadata_multiple_batches_and_commits(prep, monkeypatch):
     headers = [
         f"YP_{index:06d}.1 protein [Virus {index}]" for index in range(12)

@@ -1640,6 +1640,26 @@ class setup_dl:
                 os.remove(tmp_outfile)
             raise
 
+    @staticmethod
+    def _protein_acc2taxid_format(doc: str) -> str:
+        """
+        intent: Identify the column layout of an NCBI protein accession2taxid shard.
+        constraints: reads only the header line; supports the two-column FULL format and the four-column legacy format; raises ValueError for unknown headers.
+        side-effects: opens and reads the header of doc.
+        """
+        with xopen(doc, "rb", threads=1) as stream:
+            header = stream.readline()
+        if isinstance(header, bytes):
+            header = header.decode("utf-8", errors="replace")
+        fields = [field.strip().lower() for field in header.strip().split()]
+        if fields == ["accession.version", "taxid"]:
+            return "two_col"
+        if len(fields) >= 4 and fields[:3] == ["accession", "accession.version", "taxid"]:
+            return "four_col"
+        raise ValueError(
+            f"Unrecognized accession2taxid header in {doc}: {fields}"
+        )
+
     def _parse_protein_taxids_thread(
         self,
         dci,
@@ -1653,7 +1673,7 @@ class setup_dl:
     ):
         """
         intent: Match staged protein accessions for given databases against one NCBI accession2taxid shard and update taxids.
-        constraints: dci selects prot.accession2taxid.FULL.{dci}.gz; missing or unreadable shards are recorded in errors; lookup is built once and shared across workers when provided; with apply_taxids=False matches stay in the scratch DB for single-threaded application by the caller.
+        constraints: dci selects prot.accession2taxid.FULL.{dci}.gz, supporting two-column (accession.version, taxid) and four-column layouts; missing or unreadable shards are recorded in errors; lookup is built once and shared across workers when provided; with apply_taxids=False matches stay in the scratch DB for single-threaded application by the caller.
         side-effects: reads compressed accession2taxid data, creates and removes a scratch SQLite DB, updates staged taxids when apply_taxids is True, and appends worker errors.
         """
         match_db = os.path.join(self.metadir, f"matches_{dci}.db")
@@ -1666,43 +1686,87 @@ class setup_dl:
                 key_map, key_set = self._build_protein_accession_lookup(dbs_list)
             elif key_set is None:
                 key_set = frozenset(key_map)
+            shard_format = self._protein_acc2taxid_format(doc)
             if not self.accessions.scratch_has_matches(match_db):
                 match_conn = self.accessions.create_scratch(match_db)
                 try:
                     with xopen(doc, "rb", threads=1) as stream:
-                        for chunk in pd.read_csv(
-                            stream,
-                            compression=None,
-                            sep="\t",
-                            chunksize=chunksize,
-                            names=["accession", "accession_version", "taxid", "gi"],
-                            skiprows=1,
-                            dtype={"accession": str, "accession_version": str},
-                            usecols=["accession", "accession_version", "taxid"],
-                        ):
-                            matches = chunk[
-                                chunk["accession"].isin(key_set)
-                                | chunk["accession_version"].isin(key_set)
-                            ]
+                        if shard_format == "two_col":
+                            chunks = pd.read_csv(
+                                stream,
+                                compression=None,
+                                sep="\t",
+                                chunksize=chunksize,
+                                names=["accession_version", "taxid"],
+                                skiprows=1,
+                                dtype={"accession_version": str},
+                                usecols=["accession_version", "taxid"],
+                            )
+                        else:
+                            chunks = pd.read_csv(
+                                stream,
+                                compression=None,
+                                sep="\t",
+                                chunksize=chunksize,
+                                names=["accession", "accession_version", "taxid", "gi"],
+                                skiprows=1,
+                                dtype={"accession": str, "accession_version": str},
+                                usecols=["accession", "accession_version", "taxid"],
+                            )
+                        for chunk in chunks:
+                            if shard_format == "two_col":
+                                version_keys = chunk["accession_version"].astype(str)
+                                base_keys = version_keys.str.split(".", n=1).str[0]
+                                matches = chunk[
+                                    version_keys.isin(key_set)
+                                    | base_keys.isin(key_set)
+                                ]
+                            else:
+                                matches = chunk[
+                                    chunk["accession"].isin(key_set)
+                                    | chunk["accession_version"].isin(key_set)
+                                ]
                             if matches.empty:
                                 continue
                             rows = []
-                            for accession, accession_version, taxid in matches.itertuples(
-                                index=False, name=None
-                            ):
-                                staged_pairs = []
-                                for key in (accession, accession_version):
-                                    if pd.isna(key):
+                            if shard_format == "two_col":
+                                for accession_version, taxid in matches.itertuples(
+                                    index=False, name=None
+                                ):
+                                    if pd.isna(accession_version) or pd.isna(taxid):
                                         continue
-                                    staged_pairs.extend(key_map.get(str(key), []))
-                                if not staged_pairs or pd.isna(taxid):
-                                    continue
-                                try:
-                                    taxid = int(taxid)
-                                except (TypeError, ValueError):
-                                    continue
-                                for dbs, acc in dict.fromkeys(staged_pairs):
-                                    rows.append((dbs, acc, taxid))
+                                    accession_version = str(accession_version)
+                                    staged_pairs = []
+                                    for key in (
+                                        accession_version,
+                                        accession_version.split(".", 1)[0],
+                                    ):
+                                        staged_pairs.extend(key_map.get(key, []))
+                                    if not staged_pairs:
+                                        continue
+                                    try:
+                                        taxid = int(taxid)
+                                    except (TypeError, ValueError):
+                                        continue
+                                    for dbs, acc in dict.fromkeys(staged_pairs):
+                                        rows.append((dbs, acc, taxid))
+                            else:
+                                for accession, accession_version, taxid in matches.itertuples(
+                                    index=False, name=None
+                                ):
+                                    staged_pairs = []
+                                    for key in (accession, accession_version):
+                                        if pd.isna(key):
+                                            continue
+                                        staged_pairs.extend(key_map.get(str(key), []))
+                                    if not staged_pairs or pd.isna(taxid):
+                                        continue
+                                    try:
+                                        taxid = int(taxid)
+                                    except (TypeError, ValueError):
+                                        continue
+                                    for dbs, acc in dict.fromkeys(staged_pairs):
+                                        rows.append((dbs, acc, taxid))
                             if rows:
                                 match_conn.executemany(
                                     "INSERT INTO matches VALUES (?, ?, ?)", rows

@@ -229,3 +229,18 @@ still getting locked db error : Traceback ... accession_store.py line 332 in beg
 - Files: `install_scripts/modules/accession_store.py`, `install_scripts/modules/db_install.py`, `SESSION_HISTORY.md`
 - Verification: `python3 -m py_compile install_scripts/modules/accession_store.py install_scripts/modules/db_install.py` — passed; `git diff --check` — passed; runtime verification deferred to Docker rebuild.
 - Status: completed
+
+## 2026-12-29T19:35:42Z — Fix protein accession2taxid two-column FULL shard parsing
+
+**Prompt**
+
+````text
+possible parsing bug: protein taxid worker 10 raised: Too many columns specified: expected 4 and found 2 ... pasting the result of zmore .../prot.accession2taxid.FULL.10.gz: accession.version taxid ...
+````
+
+**Implementation**
+
+- Summary: added protein accession2taxid header-format detection supporting NCBI FULL two-column (`accession.version`, `taxid`) shards and legacy four-column shards; matched versionless staged accessions against versioned shard rows; added regression test with a realistic two-column FULL shard.
+- Files: `install_scripts/modules/db_install.py`, `tests/test_prot_metadata.py`, `SESSION_HISTORY.md`
+- Verification: `python3 -m py_compile install_scripts/modules/db_install.py tests/test_prot_metadata.py` — passed; `/usr/bin/python3 -m pytest -q tests/test_prot_metadata.py tests/test_accession_store.py` — 31 passed.
+- Status: completed
